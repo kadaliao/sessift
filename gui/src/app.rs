@@ -18,7 +18,25 @@ use crate::mac::{self, Palette};
 use crate::service::{Event, Service, SessionKey};
 use crate::style;
 
-const SOURCES: &[&str] = &["claude", "codex", "pi", "opencode", "grok"];
+const SOURCES: &[&str] = &[
+    "claude",
+    "codex",
+    "pi",
+    "opencode",
+    "grok",
+    "antigravity",
+    "gemini",
+    "qwen",
+    "copilot",
+    "cursor",
+    "droid",
+    "kimi",
+    "goose",
+    "crush",
+    "kilo",
+    "cline",
+    "roo",
+];
 const LIST_PAGE: u32 = 100;
 const SEARCH_LIMIT: u32 = 80;
 /// Typing pauses this long before a search goes out.

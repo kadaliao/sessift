@@ -1,6 +1,6 @@
 # sessift
 
-在本机和其他机器上，一起搜索、浏览、恢复 AI 编程助手的会话：Claude Code、Codex、Pi、OpenCode、Grok。
+在本机和其他机器上，一起搜索、浏览、恢复 AI 编程助手的会话：Claude Code、Codex、Pi、OpenCode、Grok、Antigravity、Gemini CLI、Copilot CLI、Cursor CLI 等 17 种工具（见[支持的来源](#支持的来源)）。
 
 ![在 shell 里按 Alt-M 打开，边打字边搜，Tab 分栏预览，e 把恢复命令放到命令行](docs/images/search.gif)
 
@@ -24,7 +24,7 @@ sessift                             # 打开交互界面
 
 ## 交互界面
 
-打字就是搜索，搜索框为空时列出最近的会话。列表里显示会话标题：你起的名字，或者 agent 自己生成的标题（Claude Code、Codex、OpenCode、Grok 都会起），都没有时是你的第一句话；搜索结果在标题后面接着显示命中的那一段。Tab 或 ↓ 进入列表，列表里单个字母就是命令：
+打字就是搜索，搜索框为空时列出最近的会话。列表里显示会话标题：你起的名字，或者 agent 自己生成的标题（多数工具都会起），都没有时是你的第一句话；搜索结果在标题后面接着显示命中的那一段。Tab 或 ↓ 进入列表，列表里单个字母就是命令：
 
 | 按键 | 作用 |
 |---|---|
@@ -181,7 +181,29 @@ sessift skill install
 
 ## 支持的来源
 
-Claude Code（`~/.claude/projects`）、Codex（`~/.codex/sessions`，包括压缩过的 `.jsonl.zst`）、Pi（`~/.pi/agent/sessions`）、OpenCode（`~/.local/share/opencode`）、Grok（`~/.grok/sessions`）。会话列表默认只列人参与的对话，子 agent 和脚本跑的会话按 `a` 或 `--kind all` 显示。
+| 工具 | 读取的位置 | 恢复命令 |
+|---|---|---|
+| Claude Code | `~/.claude/projects` | `claude --resume` |
+| Codex | `~/.codex/sessions`（包括压缩过的 `.jsonl.zst`） | `codex resume` |
+| Pi | `~/.pi/agent/sessions` | `pi --session` |
+| OpenCode | `~/.local/share/opencode` | `opencode --session` |
+| Grok | `~/.grok/sessions` | `grok --resume` |
+| Antigravity CLI | `~/.gemini/antigravity-cli` | `agy --conversation` |
+| Gemini CLI | `~/.gemini/tmp` | `gemini --resume` |
+| Qwen Code | `~/.qwen/projects` | `qwen --resume` |
+| GitHub Copilot CLI | `~/.copilot/session-state` | `copilot --resume` |
+| Cursor CLI | `~/.cursor/chats` | `cursor-agent --resume` |
+| Factory Droid | `~/.factory/sessions` | `droid --resume` |
+| Kimi Code | `~/.kimi-code/sessions` | `kimi --resume` |
+| Goose | `~/.local/share/goose/sessions` | `goose session -r` |
+| Crush | 各项目的 `.crush/crush.db`（项目列表在 `~/.local/share/crush`） | `crush -s` |
+| Kilo Code | `~/.local/share/kilo` | `kilo --session` |
+| Cline | `~/.cline/data`，以及 VS Code 等编辑器里旧版扩展的任务 | `cline --id` |
+| Roo Code | VS Code 等编辑器里扩展的任务 | 没有，改为在终端里阅读 |
+
+各工具改位置的环境变量（如 `CODEX_HOME`、`COPILOT_HOME`）也认。恢复时先回到会话的工作目录；子 agent 的会话恢复它的父会话。会话列表默认只列人参与的对话，子 agent 和脚本跑的会话按 `a` 或 `--kind all` 显示。
+
+Antigravity 以前的来源都用真实会话核对过。从 Gemini CLI 往下的是按各工具的源码或发布包实现的，作者手边没有这些工具的会话，只用虚构的样本测试过；用着发现不对，欢迎提 issue。各来源的解析规则见 [`docs/formats.md`](docs/formats.md)。
 
 ## 性能
 

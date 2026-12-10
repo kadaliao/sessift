@@ -15,11 +15,23 @@ use serde_json::Value;
 
 use super::reader;
 
+pub mod antigravity;
 pub mod claude;
+pub mod cline;
 pub mod codex;
+pub mod copilot;
+pub mod crush;
+pub mod cursor;
+pub mod droid;
+pub mod gemini;
+pub mod goose;
 pub mod grok;
+pub mod kimi;
 pub mod opencode;
+mod pb;
 pub mod pi;
+pub mod qwen;
+pub mod roo;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[repr(u8)]
@@ -341,7 +353,14 @@ pub fn items_of_line<F: JsonlFormat>(fmt: &F, bytes: &[u8]) -> Vec<Item> {
 fn items_in<F: JsonlFormat>(fmt: &F, v: &Value) -> Vec<Item> {
     let mut out = Vec::new();
     fmt.line(v, &mut F::State::default(), &mut Meta::default(), &mut out);
-    for item in &mut out {
+    measure_images(v, &mut out);
+    out
+}
+
+/// Check and measure the images of records read back from `v` (the value their pointers
+/// start from): an image whose data is missing or not base64 is dropped.
+pub(crate) fn measure_images(v: &Value, items: &mut [Item]) {
+    for item in items {
         item.images
             .retain_mut(|image| match image_payload(v, image) {
                 Some((media_type, data)) => {
@@ -352,7 +371,6 @@ fn items_in<F: JsonlFormat>(fmt: &F, v: &Value) -> Vec<Item> {
                 None => false,
             });
     }
-    out
 }
 
 /// An image's media type and base64 data, from the string its pointer names.
@@ -399,6 +417,18 @@ pub enum Kind {
     Pi,
     OpenCode,
     Grok,
+    Antigravity,
+    Copilot,
+    Droid,
+    Gemini,
+    Qwen,
+    Cursor,
+    Kimi,
+    Goose,
+    Crush,
+    Kilo,
+    Cline,
+    Roo,
 }
 
 impl Kind {
@@ -408,6 +438,18 @@ impl Kind {
         Kind::Pi,
         Kind::OpenCode,
         Kind::Grok,
+        Kind::Antigravity,
+        Kind::Copilot,
+        Kind::Droid,
+        Kind::Gemini,
+        Kind::Qwen,
+        Kind::Cursor,
+        Kind::Kimi,
+        Kind::Goose,
+        Kind::Crush,
+        Kind::Kilo,
+        Kind::Cline,
+        Kind::Roo,
     ];
 
     pub fn name(self) -> &'static str {
@@ -417,6 +459,18 @@ impl Kind {
             Kind::Pi => pi::Pi::SOURCE,
             Kind::OpenCode => opencode::SOURCE,
             Kind::Grok => grok::Grok::SOURCE,
+            Kind::Antigravity => antigravity::Antigravity::SOURCE,
+            Kind::Copilot => copilot::Copilot::SOURCE,
+            Kind::Droid => droid::Droid::SOURCE,
+            Kind::Gemini => gemini::Gemini::SOURCE,
+            Kind::Qwen => qwen::Qwen::SOURCE,
+            Kind::Cursor => cursor::SOURCE,
+            Kind::Kimi => kimi::Kimi::SOURCE,
+            Kind::Goose => goose::SOURCE,
+            Kind::Crush => crush::SOURCE,
+            Kind::Kilo => opencode::KILO_SOURCE,
+            Kind::Cline => cline::SOURCE,
+            Kind::Roo => roo::SOURCE,
         }
     }
 
@@ -424,9 +478,19 @@ impl Kind {
         Kind::ALL.iter().copied().find(|k| k.name() == name)
     }
 
-    /// Line-oriented transcripts, parsed incrementally by byte offset.
+    /// Line-oriented transcripts, parsed incrementally by byte offset. Gemini CLI's lines are
+    /// changes to messages, so its files are replayed whole (see [`gemini`]).
     pub fn is_jsonl(self) -> bool {
-        self != Kind::OpenCode
+        !(self.is_database() || matches!(self, Kind::Gemini | Kind::Cline | Kind::Roo))
+    }
+
+    /// SQLite databases, re-read session by session; their commits land in a `-wal`
+    /// file first.
+    pub fn is_database(self) -> bool {
+        matches!(
+            self,
+            Kind::OpenCode | Kind::Kilo | Kind::Goose | Kind::Crush | Kind::Cursor
+        )
     }
 
     /// Parser version; files parsed by another version are parsed again.
@@ -437,6 +501,18 @@ impl Kind {
             Kind::Pi => pi::Pi::VERSION,
             Kind::OpenCode => opencode::VERSION,
             Kind::Grok => grok::Grok::VERSION,
+            Kind::Antigravity => antigravity::Antigravity::VERSION,
+            Kind::Copilot => copilot::Copilot::VERSION,
+            Kind::Droid => droid::Droid::VERSION,
+            Kind::Gemini => gemini::Gemini::VERSION,
+            Kind::Qwen => qwen::Qwen::VERSION,
+            Kind::Cursor => cursor::VERSION,
+            Kind::Kimi => kimi::Kimi::VERSION,
+            Kind::Goose => goose::VERSION,
+            Kind::Crush => crush::VERSION,
+            Kind::Kilo => opencode::VERSION,
+            Kind::Cline => cline::VERSION,
+            Kind::Roo => roo::VERSION,
         }
     }
 }
@@ -452,6 +528,36 @@ pub struct Roots {
     pub opencode: Vec<std::path::PathBuf>,
     /// Grok homes (`~/.grok`), holding `sessions/`.
     pub grok: Vec<std::path::PathBuf>,
+    /// Antigravity CLI data directories (`~/.gemini/antigravity-cli`), holding `brain/` and
+    /// `conversations/`.
+    pub antigravity: Vec<std::path::PathBuf>,
+    /// Copilot CLI homes (`~/.copilot`), holding `session-state/`.
+    pub copilot: Vec<std::path::PathBuf>,
+    /// Droid data directories (`~/.factory`), holding `sessions/`.
+    pub droid: Vec<std::path::PathBuf>,
+    /// Gemini CLI runtime directories (`~/.gemini`), holding `tmp/<project>/chats/`.
+    pub gemini: Vec<std::path::PathBuf>,
+    /// Qwen Code runtime directories (`~/.qwen`), holding `projects/<project>/`.
+    pub qwen: Vec<std::path::PathBuf>,
+    /// Cursor CLI config directories (`~/.cursor`), holding `chats/` and `acp-sessions/`.
+    pub cursor: Vec<std::path::PathBuf>,
+    /// Kimi Code homes (`~/.kimi-code`), holding `sessions/`.
+    pub kimi: Vec<std::path::PathBuf>,
+    /// Goose data directories (`~/.local/share/goose`), holding `sessions/sessions.db`.
+    pub goose: Vec<std::path::PathBuf>,
+    /// Crush global data directories (`~/.local/share/crush`), holding `projects.json`, the
+    /// list of projects whose data directories hold a `crush.db` each.
+    pub crush: Vec<std::path::PathBuf>,
+    /// Kilo Code data directories (`~/.local/share/kilo`), holding `kilo.db`; or the database
+    /// itself when `KILO_DB` names one.
+    pub kilo: Vec<std::path::PathBuf>,
+    /// Cline session stores (`~/.cline/data/sessions`), holding a folder per session.
+    pub cline: Vec<std::path::PathBuf>,
+    /// Folders holding Cline's older `tasks/`: the extension's globalStorage in each
+    /// VS Code-family editor, and `~/.cline/data`.
+    pub cline_tasks: Vec<std::path::PathBuf>,
+    /// Roo Code's globalStorage in each VS Code-family editor, holding `tasks/`.
+    pub roo: Vec<std::path::PathBuf>,
 }
 
 impl Roots {
@@ -463,6 +569,19 @@ impl Roots {
             pi: vec![pi::default_root(home)],
             opencode: opencode::default_roots(home),
             grok: vec![grok::default_home(home)],
+            antigravity: vec![antigravity::default_root(home)],
+            copilot: vec![copilot::default_root(home)],
+            droid: vec![droid::default_root(home)],
+            gemini: gemini::default_roots(home),
+            qwen: qwen::default_roots(home),
+            cursor: vec![cursor::default_root(home)],
+            kimi: vec![kimi::default_home(home)],
+            goose: vec![goose::default_root(home)],
+            crush: vec![crush::default_root(home)],
+            kilo: opencode::kilo_roots(home),
+            cline: vec![cline::sessions_root(home)],
+            cline_tasks: cline::task_roots(home),
+            roo: roo::default_roots(home),
         }
     }
 
@@ -514,13 +633,94 @@ pub fn discover(roots: &Roots) -> Vec<(Kind, std::path::PathBuf)> {
             .iter()
             .map(|r| (Kind::Grok, r, grok::discover as Walk)),
     );
-    jobs.par_iter()
+    jobs.extend(
+        roots
+            .antigravity
+            .iter()
+            .map(|r| (Kind::Antigravity, r, antigravity::discover as Walk)),
+    );
+    jobs.extend(
+        roots
+            .copilot
+            .iter()
+            .map(|r| (Kind::Copilot, r, copilot::discover as Walk)),
+    );
+    jobs.extend(
+        roots
+            .droid
+            .iter()
+            .map(|r| (Kind::Droid, r, droid::discover as Walk)),
+    );
+    jobs.extend(
+        roots
+            .gemini
+            .iter()
+            .map(|r| (Kind::Gemini, r, gemini::discover as Walk)),
+    );
+    jobs.extend(
+        roots
+            .qwen
+            .iter()
+            .map(|r| (Kind::Qwen, r, qwen::discover as Walk)),
+    );
+    jobs.extend(
+        roots
+            .cursor
+            .iter()
+            .map(|r| (Kind::Cursor, r, cursor::discover as Walk)),
+    );
+    jobs.extend(
+        roots
+            .kimi
+            .iter()
+            .map(|r| (Kind::Kimi, r, kimi::discover as Walk)),
+    );
+    jobs.extend(
+        roots
+            .goose
+            .iter()
+            .map(|r| (Kind::Goose, r, goose::discover as Walk)),
+    );
+    jobs.extend(
+        roots
+            .crush
+            .iter()
+            .map(|r| (Kind::Crush, r, crush::discover as Walk)),
+    );
+    jobs.extend(
+        roots
+            .kilo
+            .iter()
+            .map(|r| (Kind::Kilo, r, opencode::discover_kilo as Walk)),
+    );
+    jobs.extend(
+        roots
+            .cline
+            .iter()
+            .map(|r| (Kind::Cline, r, cline::discover_sessions as Walk)),
+    );
+    jobs.extend(
+        roots
+            .cline_tasks
+            .iter()
+            .map(|r| (Kind::Cline, r, cline::discover_tasks as Walk)),
+    );
+    jobs.extend(
+        roots
+            .roo
+            .iter()
+            .map(|r| (Kind::Roo, r, roo::discover as Walk)),
+    );
+    let mut found: Vec<_> = jobs
+        .par_iter()
         .flat_map_iter(|(kind, root, walk)| {
             let mut paths = Vec::new();
             walk(root, &mut paths);
             paths.into_iter().map(move |p| (*kind, p))
         })
-        .collect()
+        .collect();
+    cline::drop_migrated(&mut found);
+    found
 }
 
 /// What parsing one transcript file produced.
@@ -549,10 +749,24 @@ pub struct SessionUpdate {
 }
 
 /// Parse a transcript of `kind`. JSONL sources continue from byte `start` with the state
-/// the previous run left (`None` or `start == 0`: from scratch).
-pub fn parse_file(kind: Kind, path: &Path, start: u64, state: Option<&str>) -> Result<FileParse> {
-    if kind == Kind::OpenCode {
-        return opencode::parse(path, state);
+/// the previous run left (`None` or `start == 0`: from scratch). `roots` are where it was
+/// found (Crush looks up a database's project directory there).
+pub fn parse_file(
+    kind: Kind,
+    path: &Path,
+    start: u64,
+    state: Option<&str>,
+    roots: &Roots,
+) -> Result<FileParse> {
+    match kind {
+        Kind::OpenCode | Kind::Kilo => return opencode::parse(path, state),
+        Kind::Cline => return cline::parse(path),
+        Kind::Roo => return roo::parse(path),
+        Kind::Gemini => return gemini::parse(path, state),
+        Kind::Cursor => return cursor::parse(path, state),
+        Kind::Goose => return goose::parse(path, state),
+        Kind::Crush => return crush::parse(path, state, &roots.crush),
+        _ => {}
     }
     let prev: FileState = match state {
         Some(s) if start > 0 => serde_json::from_str(s).unwrap_or_default(),
@@ -564,7 +778,21 @@ pub fn parse_file(kind: Kind, path: &Path, start: u64, state: Option<&str>) -> R
         Kind::Codex => parse_jsonl(&codex::Codex, path, start, prev),
         Kind::Pi => parse_jsonl(&pi::Pi, path, start, prev),
         Kind::Grok => parse_jsonl(&grok::Grok, path, start, prev),
-        Kind::OpenCode => unreachable!("handled above"),
+        Kind::Antigravity => parse_jsonl(&antigravity::Antigravity, path, start, prev),
+        Kind::Copilot => parse_jsonl(&copilot::Copilot, path, start, prev),
+        Kind::Droid => parse_jsonl(&droid::Droid, path, start, prev),
+        Kind::Qwen => parse_jsonl(&qwen::Qwen, path, start, prev),
+        Kind::Kimi => parse_jsonl(&kimi::Kimi, path, start, prev),
+        Kind::OpenCode
+        | Kind::Kilo
+        | Kind::Gemini
+        | Kind::Cursor
+        | Kind::Goose
+        | Kind::Crush
+        | Kind::Cline
+        | Kind::Roo => {
+            unreachable!("handled above")
+        }
     }?;
     Ok(FileParse {
         sessions: vec![SessionUpdate {
@@ -582,14 +810,26 @@ pub fn parse_file(kind: Kind, path: &Path, start: u64, state: Option<&str>) -> R
     })
 }
 
-/// The records one stored line yields (JSONL sources).
+/// The records one stored line yields (JSONL sources; for Gemini CLI, one message object).
 pub fn items_of(kind: Kind, line: &[u8]) -> Vec<Item> {
     match kind {
         Kind::Claude => items_of_line(&claude::Claude, line),
         Kind::Codex => items_of_line(&codex::Codex, line),
         Kind::Pi => items_of_line(&pi::Pi, line),
         Kind::Grok => items_of_line(&grok::Grok, line),
-        Kind::OpenCode => Vec::new(),
+        Kind::Antigravity => items_of_line(&antigravity::Antigravity, line),
+        Kind::Copilot => items_of_line(&copilot::Copilot, line),
+        Kind::Droid => items_of_line(&droid::Droid, line),
+        Kind::Gemini => items_of_line(&gemini::Gemini, line),
+        Kind::Qwen => items_of_line(&qwen::Qwen, line),
+        Kind::Kimi => items_of_line(&kimi::Kimi, line),
+        Kind::OpenCode
+        | Kind::Kilo
+        | Kind::Cursor
+        | Kind::Goose
+        | Kind::Crush
+        | Kind::Cline
+        | Kind::Roo => Vec::new(),
     }
 }
 
@@ -600,7 +840,19 @@ fn items_of_value(kind: Kind, v: &Value) -> Vec<Item> {
         Kind::Codex => items_in(&codex::Codex, v),
         Kind::Pi => items_in(&pi::Pi, v),
         Kind::Grok => items_in(&grok::Grok, v),
-        Kind::OpenCode => Vec::new(),
+        Kind::Antigravity => items_in(&antigravity::Antigravity, v),
+        Kind::Copilot => items_in(&copilot::Copilot, v),
+        Kind::Droid => items_in(&droid::Droid, v),
+        Kind::Gemini => items_in(&gemini::Gemini, v),
+        Kind::Qwen => items_in(&qwen::Qwen, v),
+        Kind::Kimi => items_in(&kimi::Kimi, v),
+        Kind::OpenCode
+        | Kind::Kilo
+        | Kind::Cursor
+        | Kind::Goose
+        | Kind::Crush
+        | Kind::Cline
+        | Kind::Roo => Vec::new(),
     }
 }
 
@@ -626,8 +878,14 @@ pub fn read_image(
     (pos, len, part): (u64, u32, u16),
     index: usize,
 ) -> Result<Option<(String, String)>> {
-    if kind == Kind::OpenCode {
-        return Ok(None);
+    match kind {
+        // Gemini is not read line by line, but each record still sits in one line.
+        Kind::OpenCode | Kind::Kilo | Kind::Cursor => return Ok(None),
+        Kind::Goose => return goose::read_image(path, pos, part, index),
+        Kind::Crush => return crush::read_image(path, pos, part, index),
+        Kind::Cline => return cline::read_image(path, (pos, len, part), index),
+        Kind::Roo => return roo::read_image(path, (pos, len, part), index),
+        _ => {}
     }
     let Some(line) = reader::read_spans(path, &[(pos, len)])?.pop().flatten() else {
         return Ok(None);
@@ -651,8 +909,14 @@ pub fn read_items(
     session_id: &str,
     spans: &[(u64, u32, u16)],
 ) -> Result<Vec<Option<Item>>> {
-    if kind == Kind::OpenCode {
-        return opencode::read_items(path, session_id, spans);
+    match kind {
+        Kind::OpenCode | Kind::Kilo => return opencode::read_items(path, session_id, spans),
+        Kind::Cursor => return cursor::read_items(path, session_id, spans),
+        Kind::Goose => return goose::read_items(path, session_id, spans),
+        Kind::Crush => return crush::read_items(path, session_id, spans),
+        Kind::Cline => return cline::read_items(path, spans),
+        Kind::Roo => return roo::read_items(path, spans),
+        _ => {}
     }
     let lines = reader::read_spans(
         path,
@@ -692,7 +956,23 @@ pub fn resume_command(
             Some(cwd) => format!("cd {} && opencode --session {session_id}", sh_quote(cwd)),
             None => format!("opencode --session {session_id}"),
         }),
+        Kind::Kilo => Some(match cwd {
+            Some(cwd) => format!("cd {} && kilo --session {session_id}", sh_quote(cwd)),
+            None => format!("kilo --session {session_id}"),
+        }),
         Kind::Grok => grok::resume_command(session_id, session_kind, cwd, parent),
+        Kind::Antigravity => antigravity::resume_command(session_id, session_kind, cwd, parent),
+        Kind::Copilot => copilot::resume_command(session_id, cwd, path),
+        Kind::Droid => droid::resume_command(session_id, session_kind, cwd, parent),
+        Kind::Gemini => gemini::resume_command(session_id, session_kind, cwd, parent),
+        Kind::Qwen => qwen::resume_command(session_id, session_kind, cwd, parent),
+        Kind::Cursor => cursor::resume_command(session_id, session_kind, cwd, path, parent),
+        Kind::Kimi => kimi::resume_command(session_id, session_kind, cwd, parent),
+        Kind::Goose => goose::resume_command(session_id, session_kind, cwd, parent),
+        Kind::Crush => crush::resume_command(session_id, session_kind, cwd, path, parent),
+        Kind::Cline => cline::resume_command(session_id, session_kind, cwd, path),
+        // Roo Code runs only inside the editor; nothing resumes a task from a shell.
+        Kind::Roo => None,
     }
 }
 
@@ -741,6 +1021,72 @@ pub fn session_key(kind: Kind, session_id: &str, path: &Path) -> i64 {
 
 // ----- helpers shared by formats -----
 
+/// The write-ahead log beside a SQLite database; commits land there before the database
+/// file changes.
+pub fn wal_path(db: &Path) -> std::path::PathBuf {
+    let mut name = db.as_os_str().to_owned();
+    name.push("-wal");
+    std::path::PathBuf::from(name)
+}
+
+/// Open another tool's SQLite database read-only, leaving nothing beside it.
+///
+/// A database in WAL mode without its `-wal` file has no connection open and nothing
+/// uncommitted (the last connection checkpoints and removes the file); a plain read-only
+/// open would create `-wal` and `-shm` files in the tool's directory, so it is read as
+/// immutable. Otherwise it is opened read-only, which sees what is committed in the WAL;
+/// should that fail (no `-shm` and a directory that cannot take one), immutable again.
+pub(crate) fn open_database(path: &Path) -> Result<rusqlite::Connection> {
+    use anyhow::Context;
+    use rusqlite::{Connection, OpenFlags};
+    let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
+    let immutable = || -> Result<Connection> {
+        let mut uri = String::from("file:");
+        for c in path.to_string_lossy().chars() {
+            match c {
+                '%' | '?' | '#' => uri.push_str(&format!("%{:02X}", c as u32)),
+                c => uri.push(c),
+            }
+        }
+        uri.push_str("?immutable=1");
+        Connection::open_with_flags(&uri, flags | OpenFlags::SQLITE_OPEN_URI)
+            .with_context(|| format!("open {}", path.display()))
+    };
+    if is_wal_mode(path)? && !wal_path(path).exists() {
+        return immutable();
+    }
+    let opened = Connection::open_with_flags(path, flags).and_then(|conn| {
+        conn.busy_timeout(std::time::Duration::from_secs(1))?;
+        conn.pragma_update(None, "query_only", "ON")?;
+        conn.query_row("SELECT count(*) FROM sqlite_master", [], |r| {
+            r.get::<_, i64>(0)
+        })?;
+        Ok(conn)
+    });
+    match opened {
+        Ok(conn) => Ok(conn),
+        Err(_) => immutable(),
+    }
+}
+
+/// Whether a database file's header says WAL mode (format versions 2).
+fn is_wal_mode(path: &Path) -> Result<bool> {
+    use std::os::unix::fs::FileExt;
+    let file = std::fs::File::open(path)?;
+    let mut versions = [0u8; 2];
+    Ok(file.read_exact_at(&mut versions, 18).is_ok() && versions == [2, 2])
+}
+
+/// Column names of a table, to read databases written by older versions of a tool.
+pub(crate) fn table_columns(
+    conn: &rusqlite::Connection,
+    table: &str,
+) -> Result<std::collections::HashSet<String>> {
+    let mut stmt = conn.prepare("SELECT name FROM pragma_table_info(?1)")?;
+    let names = stmt.query_map([table], |r| r.get(0))?;
+    Ok(names.collect::<rusqlite::Result<_>>()?)
+}
+
 /// Text of a message content value: a string, or the text blocks of an array joined by
 /// newlines. Images, thinking and tool blocks are left out.
 pub fn text_blocks(content: &Value) -> String {
@@ -770,6 +1116,48 @@ pub fn text_blocks(content: &Value) -> String {
         }
         _ => String::new(),
     }
+}
+
+/// One `key: value` line per field of an object; anything else as itself.
+pub(crate) fn key_values(v: &Value) -> String {
+    match v.as_object() {
+        Some(obj) => obj
+            .iter()
+            .map(|(k, v)| format!("{k}: {}", plain(v)))
+            .collect::<Vec<_>>()
+            .join("\n"),
+        None => plain(v),
+    }
+}
+
+/// Strings as themselves, null as nothing, anything else as compact JSON.
+pub(crate) fn plain(v: &Value) -> String {
+    match v {
+        Value::String(s) => s.clone(),
+        Value::Null => String::new(),
+        other => other.to_string(),
+    }
+}
+
+/// `%XX` escapes decoded (invalid UTF-8 replaced).
+pub(crate) fn percent_decode(s: &str) -> String {
+    let hex = |b: u8| (b as char).to_digit(16).map(|d| d as u8);
+    let bytes = s.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%'
+            && i + 2 < bytes.len()
+            && let (Some(hi), Some(lo)) = (hex(bytes[i + 1]), hex(bytes[i + 2]))
+        {
+            out.push(hi << 4 | lo);
+            i += 3;
+        } else {
+            out.push(bytes[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
 }
 
 pub fn str_at<'a>(v: &'a Value, path: &[&str]) -> Option<&'a str> {
@@ -898,6 +1286,42 @@ mod tests {
         let b = parse_and_check(&Toy, &packed);
         assert_eq!(a.records, b.records);
         assert_eq!(b.state.meta.session_id.as_deref(), Some("s"));
+    }
+
+    #[test]
+    fn databases_open_without_leaving_files_beside_them() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("t.db");
+        let side = |suffix: &str| dir.path().join(format!("t.db{suffix}")).exists();
+        let count = |conn: &rusqlite::Connection| -> i64 {
+            conn.query_row("SELECT count(*) FROM t", [], |r| r.get(0))
+                .unwrap()
+        };
+        let writer = rusqlite::Connection::open(&db).unwrap();
+        writer
+            .execute_batch(
+                "PRAGMA journal_mode = WAL; CREATE TABLE t (x); INSERT INTO t VALUES (1);",
+            )
+            .unwrap();
+        drop(writer);
+        assert!(!side("-wal") && !side("-shm"));
+        // Nobody has it open: read as immutable, nothing created.
+        assert_eq!(count(&open_database(&db).unwrap()), 1);
+        assert!(!side("-wal") && !side("-shm"));
+        // Open for writing: what is committed in the WAL is seen.
+        let writer = rusqlite::Connection::open(&db).unwrap();
+        writer.execute("INSERT INTO t VALUES (2)", []).unwrap();
+        assert!(side("-wal"));
+        assert_eq!(count(&open_database(&db).unwrap()), 2);
+        drop(writer);
+        // A database in rollback-journal mode opens as usual.
+        let plain = dir.path().join("plain.db");
+        rusqlite::Connection::open(&plain)
+            .unwrap()
+            .execute_batch("CREATE TABLE t (x); INSERT INTO t VALUES (1);")
+            .unwrap();
+        assert_eq!(count(&open_database(&plain).unwrap()), 1);
+        assert_eq!(wal_path(&plain), dir.path().join("plain.db-wal"));
     }
 
     use testutil::parse_and_check;

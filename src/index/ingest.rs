@@ -210,11 +210,11 @@ pub fn refresh(paths: &IndexPaths, roots: &Roots, opts: &Options) -> Result<Opti
         // Before the transcripts, so sessions parsed in this run get their names too.
         for file in &names {
             match read_names(file) {
-                Ok((names, done)) => {
+                Ok((names, seen)) => {
                     for (session_id, title) in &names {
-                        store.put_name(Kind::Codex.name(), session_id, title)?;
+                        store.put_name(file.kind.name(), session_id, title)?;
                     }
-                    store.set_meta(&file.key, &format!("{}:{done}:{}", file.inode, file.size))?;
+                    store.set_meta(&file.key, &seen)?;
                 }
                 Err(err) => report
                     .failures
@@ -260,7 +260,7 @@ pub fn refresh(paths: &IndexPaths, roots: &Roots, opts: &Options) -> Result<Opti
                     if cancel.load(Ordering::Relaxed) {
                         return;
                     }
-                    let parsed = parse_job(&job);
+                    let parsed = parse_job(&job, roots);
                     let _ = tx.send((job, parsed));
                 });
             });
@@ -400,19 +400,53 @@ fn plan_existing(f: &Found, row: &FileRow, store: &Store) -> Option<Plan> {
     })
 }
 
-/// A file of session names kept beside the transcripts (Codex's `session_index.jsonl`) that
-/// changed since the last run. It only grows, so reading resumes where the last run stopped.
+/// A file of session names kept beside the transcripts that changed since the last run:
+/// Codex's `session_index.jsonl`, which only grows, so reading resumes where the last run
+/// stopped; or Antigravity's `conversation_summaries.db`, read again whole.
 struct NameFile {
+    kind: Kind,
     path: PathBuf,
-    /// `meta` key holding `<inode>:<bytes read>:<size>`.
+    /// `meta` key holding `<inode>:<bytes read>:<size>` (Codex) or [`NameFile::stamp`].
     key: String,
     inode: u64,
     size: u64,
     from: u64,
+    /// Size and modification time of a database and its WAL (Antigravity).
+    stamp: String,
 }
 
 fn pending_names(store: &Store, roots: &Roots) -> Result<Vec<NameFile>> {
     let mut out = Vec::new();
+    for root in &roots.antigravity {
+        let path = source::antigravity::names_path(root);
+        let Ok(meta) = std::fs::metadata(&path) else {
+            continue;
+        };
+        // Commits land in the WAL first.
+        let wal = std::fs::metadata(source::wal_path(&path)).ok();
+        let stamp = format!(
+            "{}:{}:{}:{}:{}",
+            meta.ino(),
+            meta.len(),
+            meta.mtime_nsec() + meta.mtime() * 1_000_000_000,
+            wal.as_ref().map_or(0, |w| w.len()),
+            wal.as_ref()
+                .map_or(0, |w| w.mtime_nsec() + w.mtime() * 1_000_000_000),
+        );
+        let key = format!("names:{}", path.display());
+        if store.meta(&key)?.as_deref() == Some(stamp.as_str()) {
+            continue;
+        }
+        out.push(NameFile {
+            kind: Kind::Antigravity,
+            path,
+            key,
+            inode: meta.ino(),
+            size: meta.len(),
+            from: 0,
+            stamp,
+        });
+    }
     for home in &roots.codex {
         let path = source::codex::names_path(home);
         let Ok(meta) = std::fs::metadata(&path) else {
@@ -430,24 +464,31 @@ fn pending_names(store: &Store, roots: &Roots) -> Result<Vec<NameFile>> {
             _ => 0,
         };
         out.push(NameFile {
+            kind: Kind::Codex,
             path,
             key,
             inode,
             size,
             from,
+            stamp: String::new(),
         });
     }
     Ok(out)
 }
 
-/// The names added since the last run, and how far the file has now been read.
-fn read_names(file: &NameFile) -> Result<(Vec<(String, String)>, u64)> {
+/// The names added since the last run, and what to remember of the file for the next.
+fn read_names(file: &NameFile) -> Result<(Vec<(String, String)>, String)> {
+    if file.kind == Kind::Antigravity {
+        let names = source::antigravity::read_names(&file.path)?;
+        return Ok((names, file.stamp.clone()));
+    }
     let mut bytes = vec![0u8; (file.size - file.from) as usize];
     File::open(&file.path)
         .and_then(|f| f.read_exact_at(&mut bytes, file.from))
         .with_context(|| format!("read {}", file.path.display()))?;
     let (names, used) = source::codex::parse_names(&bytes);
-    Ok((names, file.from + used as u64))
+    let done = file.from + used as u64;
+    Ok((names, format!("{}:{done}:{}", file.inode, file.size)))
 }
 
 /// A fingerprint of the bytes just before `end`, to notice in-place rewrites.
@@ -486,8 +527,8 @@ fn scan(roots: &Roots) -> Vec<Found> {
             let meta = std::fs::metadata(&path).ok()?;
             let mut size = meta.len();
             let mut mtime_ns = meta.mtime() * 1_000_000_000 + meta.mtime_nsec();
-            if kind == Kind::OpenCode
-                && let Ok(wal) = std::fs::metadata(source::opencode::wal_path(&path))
+            if kind.is_database()
+                && let Ok(wal) = std::fs::metadata(source::wal_path(&path))
             {
                 // Commits land in the WAL first; the database file changes only at checkpoints.
                 size += wal.len();
@@ -500,6 +541,39 @@ fn scan(roots: &Roots) -> Vec<Found> {
                 // after the transcript; a change there alone re-reads it, parsing no lines.
                 mtime_ns = mtime_ns.max(summary.mtime() * 1_000_000_000 + summary.mtime_nsec());
             }
+            if kind == Kind::Copilot
+                && let Some(ws) = source::copilot::workspace_path(&path)
+                && let Ok(ws) = std::fs::metadata(ws)
+            {
+                // Copilot keeps the session's name in workspace.yaml (`/rename`, generated
+                // names); like Grok's summary.json, a change there alone re-reads the log.
+                mtime_ns = mtime_ns.max(ws.mtime() * 1_000_000_000 + ws.mtime_nsec());
+            }
+            if kind == Kind::Cursor
+                && let Ok(m) = std::fs::metadata(source::cursor::meta_path(&path))
+            {
+                // A chat's meta.json has its title and cwd.
+                size += m.len();
+                mtime_ns = mtime_ns.max(m.mtime() * 1_000_000_000 + m.mtime_nsec());
+            }
+            if kind == Kind::Kimi
+                && let Ok(state) = std::fs::metadata(source::kimi::state_path(&path))
+            {
+                // The session's state.json (title, archived) changes apart from the logs.
+                mtime_ns = mtime_ns.max(state.mtime() * 1_000_000_000 + state.mtime_nsec());
+            }
+            // Cline's manifest and Roo's history_item.json carry the title and directory and
+            // are rewritten on their own (a rename, a status change).
+            let side = match kind {
+                Kind::Cline => source::cline::manifest_path(&path),
+                Kind::Roo => Some(source::roo::history_item_path(&path)),
+                _ => None,
+            };
+            if let Some(side) = side
+                && let Ok(side) = std::fs::metadata(side)
+            {
+                mtime_ns = mtime_ns.max(side.mtime() * 1_000_000_000 + side.mtime_nsec());
+            }
             Some(Found {
                 kind,
                 size,
@@ -511,12 +585,12 @@ fn scan(roots: &Roots) -> Vec<Found> {
         .collect()
 }
 
-fn parse_job(job: &Job) -> Result<FileParse> {
+fn parse_job(job: &Job, roots: &Roots) -> Result<FileParse> {
     let (from, state) = match &job.plan {
         Plan::Full => (0, None),
         Plan::Update { from, state } => (*from, Some(state.as_str())),
     };
-    let mut parsed = source::parse_file(job.found.kind, &job.found.path, from, state)?;
+    let mut parsed = source::parse_file(job.found.kind, &job.found.path, from, state, roots)?;
     if job.found.kind.is_jsonl() && !reader::is_compressed(&job.found.path) {
         parsed.state["check"] = serde_json::to_value(tail_check(&job.found.path, parsed.end))?;
     }

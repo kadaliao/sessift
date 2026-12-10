@@ -1,0 +1,25 @@
+{
+	"version": 1,
+	"session_id": "1772442000000_q7xk2",
+	"source": "cli",
+	"pid": 4242,
+	"started_at": "2026-03-02T09:00:00.000Z",
+	"ended_at": "2026-03-02T09:06:00.000Z",
+	"exit_code": 0,
+	"status": "completed",
+	"interactive": true,
+	"provider": "anthropic",
+	"model": "claude-sonnet-4-6",
+	"cwd": "/Users/alice/work/payments",
+	"workspace_root": "/Users/alice/work/payments",
+	"enable_tools": true,
+	"enable_spawn": true,
+	"enable_teams": false,
+	"prompt": "明天要迁移支付库，先帮我看看迁移脚本有没有回退步骤",
+	"metadata": {
+		"source": "cli",
+		"mode": "act",
+		"title": "支付库迁移前的检查"
+	},
+	"messages_path": "/Users/alice/.cline/data/sessions/1772442000000_q7xk2/1772442000000_q7xk2.messages.json"
+}

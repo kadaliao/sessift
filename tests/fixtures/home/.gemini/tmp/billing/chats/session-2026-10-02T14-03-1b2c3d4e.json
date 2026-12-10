@@ -1,0 +1,55 @@
+{
+  "sessionId": "1b2c3d4e-5f60-4a71-8b92-a3b4c5d6e7f8",
+  "projectHash": "98f827c4b6d61b6e750a8296b3664d7e0dd0f842fd0a35205c7b11aa6bb48147",
+  "startTime": "2026-10-02T14:03:11.000Z",
+  "lastUpdated": "2026-10-02T14:05:40.000Z",
+  "messages": [
+    {
+      "id": "d1e2f3a4-0001",
+      "timestamp": "2026-10-02T14:03:20.000Z",
+      "type": "user",
+      "content": [
+        {
+          "text": "给 invoices 加一个 paid_at 字段"
+        }
+      ]
+    },
+    {
+      "id": "d1e2f3a4-0002",
+      "timestamp": "2026-10-02T14:04:10.000Z",
+      "type": "gemini",
+      "content": "好的，迁移脚本写在 db/migrations/add_paid_at.sql。",
+      "toolCalls": [
+        {
+          "id": "write_file-1790000650000-0",
+          "name": "write_file",
+          "args": {
+            "file_path": "db/migrations/add_paid_at.sql",
+            "content": "ALTER TABLE invoices ADD COLUMN paid_at timestamptz;"
+          },
+          "result": [
+            {
+              "functionResponse": {
+                "id": "write_file-1790000650000-0",
+                "name": "write_file",
+                "response": {
+                  "output": "Successfully created and wrote to new file: db/migrations/add_paid_at.sql."
+                }
+              }
+            }
+          ],
+          "status": "success",
+          "timestamp": "2026-10-02T14:04:30.000Z"
+        }
+      ],
+      "thoughts": [],
+      "tokens": {
+        "input": 900,
+        "output": 120,
+        "cached": 0,
+        "total": 1020
+      },
+      "model": "gemini-2.5-pro"
+    }
+  ]
+}

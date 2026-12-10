@@ -1,0 +1,3 @@
+{"type":"session_start","id":"9b2d4f60-7c1e-4a3b-8d5f-6e7a8b9c0d02","title":"Find webhook callers (worker)","owner":"alice","version":2,"cwd":"/Users/alice/work/shop-api","callingSessionId":"9b2d4f60-7c1e-4a3b-8d5f-6e7a8b9c0d01","callingToolUseId":"toolu_09"}
+{"type":"message","id":"6f1a2b3c-0000-4000-8000-000000000021","timestamp":"2026-03-08T09:05:00.000Z","message":{"role":"user","content":"Find every caller of handleWebhook in src/ and report file:line."}}
+{"type":"message","id":"6f1a2b3c-0000-4000-8000-000000000022","timestamp":"2026-03-08T09:05:20.000Z","message":{"role":"assistant","content":[{"type":"text","text":"Two callers: src/server.ts:30 and src/jobs/replay.ts:8."}]}}

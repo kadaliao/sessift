@@ -1,0 +1,13 @@
+{"type":"metadata","protocol_version":"1.4","created_at":1772355600000}
+{"type":"config.update","agentId":"main","patch":{"model":"kimi-k2-test"},"time":1772355600000}
+{"type":"turn.prompt","agentId":"main","input":[{"type":"text","text":"orders 表的迁移脚本今晚能直接跑吗？"}],"origin":{"kind":"user"},"turnId":0,"trigger":"normal","time":1772355600000}
+{"type":"context.append_message","agentId":"main","message":{"role":"user","content":[{"type":"text","text":"orders 表的迁移脚本今晚能直接跑吗？"}],"toolCalls":[],"origin":{"kind":"user"}},"time":1772355600001}
+{"type":"context.append_message","agentId":"main","message":{"role":"user","content":[{"type":"text","text":"<system-reminder>\nPlan mode is active.\n</system-reminder>"}],"toolCalls":[],"origin":{"kind":"injection","variant":"plan_mode"}},"time":1772355600002}
+{"type":"context.append_loop_event","agentId":"main","event":{"type":"step.begin","uuid":"step-0-1","turnId":"0","step":1},"time":1772355600003}
+{"type":"llm.request","agentId":"main","model":"kimi-k2-test","messages":[],"time":1772355600003}
+{"type":"context.append_loop_event","agentId":"main","event":{"type":"content.part","uuid":"p1","turnId":"0","step":1,"stepUuid":"step-0-1","block":0,"part":{"type":"think","think":"先看脚本内容。"}},"time":1772355605000}
+{"type":"context.append_loop_event","agentId":"main","event":{"type":"content.part","uuid":"p2","turnId":"0","step":1,"stepUuid":"step-0-1","block":0,"part":{"type":"text","text":"在那之前回滚还来得及"}},"time":1772355605000}
+{"type":"forked","agentId":"main","time":1772355900000}
+{"type":"turn.prompt","agentId":"main","input":[{"type":"text","text":"换成先在预发环境试一次"}],"origin":{"kind":"user"},"turnId":1,"trigger":"normal","time":1772355901000}
+{"type":"context.append_message","agentId":"main","message":{"role":"user","content":[{"type":"text","text":"换成先在预发环境试一次"}],"toolCalls":[],"origin":{"kind":"user"}},"time":1772355901001}
+{"type":"context.append_loop_event","agentId":"main","event":{"type":"content.part","uuid":"f1","turnId":"1","step":1,"stepUuid":"step-1-1","block":0,"part":{"type":"text","text":"好，先在预发跑。"}},"time":1772355904000}

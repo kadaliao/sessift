@@ -149,6 +149,13 @@ probe_after_idle = "300ms"
             "CODEX_THREAD_ID",
             "PI_SESSION_ID",
             "GROK_SESSION_ID",
+            "ANTIGRAVITY_CONVERSATION_ID",
+            "COPILOT_AGENT_SESSION_ID",
+            "FACTORY_SESSION_ID",
+            "QWEN_CODE_SESSION_ID",
+            "CURSOR_CONVERSATION_ID",
+            "KIMI_CODE_SESSION_ID",
+            "AGENT_SESSION_ID",
         ] {
             cmd.env_remove(var);
         }
@@ -834,12 +841,35 @@ fn copy_tree(from: &Path, to: &Path) {
     }
 }
 
+/// Build the SQLite databases of the fixture home: `tests/fixtures/home-db/<path>.sql`
+/// becomes `<home>/<path>`.
+fn build_dbs(from: &Path, home: &Path) {
+    for entry in std::fs::read_dir(from).unwrap().flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if entry.file_type().unwrap().is_dir() {
+            build_dbs(&entry.path(), &home.join(&name));
+        } else if let Some(db) = name.strip_suffix(".sql") {
+            std::fs::create_dir_all(home).unwrap();
+            let sql = std::fs::read_to_string(entry.path()).unwrap();
+            rusqlite::Connection::open(home.join(db))
+                .unwrap()
+                .execute_batch(&sql)
+                .unwrap();
+        }
+    }
+}
+
 /// A home directory with the synthetic transcripts of every source, and a sessift home
 /// configured for the native backend.
 fn native_machine(root: &Path, name: &str) -> (String, String) {
     let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
     let home = root.join(format!("{name}-home"));
     copy_tree(&fixtures.join("home"), &home);
+    build_dbs(&fixtures.join("home-db"), &home);
+    // Crush's project registry holds absolute paths; the fixture has `$HOME` in their place.
+    let registry = home.join(".local/share/crush/projects.json");
+    let text = std::fs::read_to_string(&registry).unwrap();
+    std::fs::write(&registry, text.replace("$HOME", &home.to_string_lossy())).unwrap();
     let opencode = home.join(".local/share/opencode");
     std::fs::create_dir_all(&opencode).unwrap();
     let conn = rusqlite::Connection::open(opencode.join("opencode.db")).unwrap();
@@ -894,7 +924,7 @@ fn native_backend_end_to_end() {
     };
 
     // The first query builds each machine's index (small enough to do inline).
-    let found = run(&["search", "回滚", "-n", "50"]);
+    let found = run(&["search", "回滚", "-n", "100"]);
     let mut seen: Vec<String> = found["results"]
         .as_array()
         .unwrap()
@@ -913,27 +943,51 @@ fn native_backend_end_to_end() {
     assert_eq!(
         seen,
         [
+            "far:antigravity",
             "far:claude",
+            "far:cline",
             "far:codex",
+            "far:copilot",
+            "far:crush",
+            "far:cursor",
+            "far:droid",
+            "far:gemini",
+            "far:goose",
             "far:grok",
+            "far:kilo",
+            "far:kimi",
             "far:opencode",
             "far:pi",
+            "far:qwen",
+            "far:roo",
+            "local:antigravity",
             "local:claude",
+            "local:cline",
             "local:codex",
+            "local:copilot",
+            "local:crush",
+            "local:cursor",
+            "local:droid",
+            "local:gemini",
+            "local:goose",
             "local:grok",
+            "local:kilo",
+            "local:kimi",
             "local:opencode",
-            "local:pi"
+            "local:pi",
+            "local:qwen",
+            "local:roo"
         ]
     );
 
     // Lists show conversations unless asked for every kind.
     let sessions = run(&["sessions", "-n", "100"]);
     let rows = sessions["results"].as_array().unwrap();
-    assert_eq!(rows.len(), 2 * 10, "10 conversations per machine");
+    assert_eq!(rows.len(), 2 * 30, "30 conversations per machine");
     assert!(rows.iter().all(|r| r["kind"] != "subagent"));
     let sessions = run(&["sessions", "-n", "100", "--kind", "all"]);
     let rows = sessions["results"].as_array().unwrap();
-    assert_eq!(rows.len(), 2 * 16, "16 sessions per machine");
+    assert_eq!(rows.len(), 2 * 50, "50 sessions per machine");
     let codex = rows
         .iter()
         .find(|r| r["machine"] == "far" && r["source"] == "codex" && r["kind"] == "main")
@@ -959,5 +1013,26 @@ fn native_backend_end_to_end() {
         .iter()
         .map(|s| s["source"].as_str().unwrap())
         .collect();
-    assert_eq!(sources, ["claude", "codex", "grok", "opencode", "pi"]);
+    assert_eq!(
+        sources,
+        [
+            "antigravity",
+            "claude",
+            "cline",
+            "codex",
+            "copilot",
+            "crush",
+            "cursor",
+            "droid",
+            "gemini",
+            "goose",
+            "grok",
+            "kilo",
+            "kimi",
+            "opencode",
+            "pi",
+            "qwen",
+            "roo"
+        ]
+    );
 }

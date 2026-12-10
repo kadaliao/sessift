@@ -111,7 +111,8 @@ pub struct MachineSel {
 
 #[derive(Args, Debug)]
 pub struct FilterArgs {
-    /// Only this source (claude, codex, pi, opencode, grok)
+    /// Only this source: claude, codex, pi, opencode, grok, antigravity, gemini, qwen, copilot,
+    /// cursor, droid, kimi, goose, crush, kilo, cline or roo
     #[arg(long)]
     pub source: Option<String>,
     /// Only this project
@@ -131,7 +132,8 @@ pub struct FilterArgs {
     #[arg(long, value_name = "KIND")]
     pub kind: Vec<String>,
     /// Also return the calling agent's own session (and its subagents), otherwise left out.
-    /// Found through CLAUDE_CODE_SESSION_ID, CODEX_THREAD_ID, PI_SESSION_ID or GROK_SESSION_ID
+    /// Found through the variable each agent sets for the commands it runs, such as
+    /// CLAUDE_CODE_SESSION_ID or CODEX_THREAD_ID
     #[arg(long)]
     pub include_current: bool,
 }
@@ -142,12 +144,25 @@ const CURRENT_SESSION_VARS: &[&str] = &[
     "CODEX_THREAD_ID",
     "PI_SESSION_ID",
     "GROK_SESSION_ID",
+    "ANTIGRAVITY_CONVERSATION_ID",
+    "COPILOT_AGENT_SESSION_ID",
+    "FACTORY_SESSION_ID",
+    "QWEN_CODE_SESSION_ID",
+    "CURSOR_CONVERSATION_ID",
+    "KIMI_CODE_SESSION_ID",
 ];
 
 /// The sessions of the agents this command runs under; nested agents give several.
 fn current_sessions() -> Vec<String> {
     let mut ids: Vec<String> = Vec::new();
-    for var in CURRENT_SESSION_VARS {
+    // Goose's shell tool sets AGENT=goose beside the session; `goose term` puts the session
+    // alone in the user's own shell, where nothing should be left out.
+    let goose = std::env::var("AGENT").is_ok_and(|a| a == "goose");
+    let vars = CURRENT_SESSION_VARS
+        .iter()
+        .copied()
+        .chain(goose.then_some("AGENT_SESSION_ID"));
+    for var in vars {
         if let Ok(id) = std::env::var(var) {
             let id = id.trim().to_string();
             if !id.is_empty() && !ids.contains(&id) {

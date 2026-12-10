@@ -1,4 +1,5 @@
-//! OpenCode (`~/.local/share/opencode/opencode.db`, tables `session`, `message`, `part`).
+//! OpenCode (`~/.local/share/opencode/opencode.db`, tables `session`, `message`, `part`), and
+//! Kilo Code, a fork of it with the same tables (`~/.local/share/kilo/kilo.db`).
 //! Format notes: docs/formats.md.
 //!
 //! The database is opened read-only and never checkpointed. Each run compares a cheap
@@ -9,8 +10,8 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use anyhow::{Context, Result};
-use rusqlite::{Connection, OpenFlags};
+use anyhow::Result;
+use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -33,26 +34,50 @@ pub fn default_roots(home: &Path) -> Vec<PathBuf> {
 
 /// `<root>/opencode*.db` (not backups, not WAL/SHM side files).
 pub fn discover(root: &Path, out: &mut Vec<PathBuf>) {
+    discover_named(root, &["opencode"], out);
+}
+
+/// Kilo Code, a fork of OpenCode, keeps its sessions in the same tables.
+pub const KILO_SOURCE: &str = "kilo";
+
+/// Kilo's data directory: `$XDG_DATA_HOME/kilo`, else `~/.local/share/kilo` (on macOS too).
+/// `KILO_DB` names the database instead, absolute or relative to that directory.
+pub fn kilo_roots(home: &Path) -> Vec<PathBuf> {
+    let data = std::env::var_os("XDG_DATA_HOME")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| home.join(".local/share"))
+        .join("kilo");
+    match std::env::var_os("KILO_DB").filter(|v| !v.is_empty() && v != ":memory:") {
+        Some(db) => vec![data.join(db)],
+        None => vec![data],
+    }
+}
+
+/// `<root>/kilo*.db`, and the `opencode-<channel>.db` older builds named it; `root` itself
+/// when it is a database.
+pub fn discover_kilo(root: &Path, out: &mut Vec<PathBuf>) {
+    if root.is_file() {
+        out.push(root.to_path_buf());
+    } else {
+        discover_named(root, &["kilo", "opencode-"], out);
+    }
+}
+
+fn discover_named(root: &Path, prefixes: &[&str], out: &mut Vec<PathBuf>) {
     let Ok(entries) = std::fs::read_dir(root) else {
         return;
     };
     for entry in entries.flatten() {
         let name = entry.file_name();
         let name = name.to_string_lossy();
-        if name.starts_with("opencode")
+        if prefixes.iter().any(|p| name.starts_with(p))
             && name.ends_with(".db")
             && super::entry_type(&entry).is_some_and(|t| t.is_file())
         {
             out.push(entry.path());
         }
     }
-}
-
-/// The write-ahead log beside a database; it changes before the database file does.
-pub fn wal_path(db: &Path) -> PathBuf {
-    let mut name = db.as_os_str().to_owned();
-    name.push("-wal");
-    PathBuf::from(name)
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -63,14 +88,7 @@ struct State {
 }
 
 fn open(db: &Path) -> Result<Connection> {
-    let conn = Connection::open_with_flags(
-        db,
-        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
-    )
-    .with_context(|| format!("open {}", db.display()))?;
-    conn.busy_timeout(std::time::Duration::from_secs(1))?;
-    conn.pragma_update(None, "query_only", "ON")?;
-    Ok(conn)
+    super::open_database(db)
 }
 
 struct SessionRow {
@@ -386,6 +404,33 @@ pub(crate) mod tests {
             conn.execute_batch(&std::fs::read_to_string(dir.join(file)).unwrap())
                 .unwrap();
         }
+    }
+
+    #[test]
+    fn kilo_databases_are_found_by_name() {
+        let dir = tempfile::tempdir().unwrap();
+        for name in [
+            "kilo.db",
+            "kilo-beta.db",
+            "opencode-nightly.db",
+            "kilo.db-wal",
+            "kilo.db-shm",
+            "notes.db",
+        ] {
+            std::fs::write(dir.path().join(name), b"").unwrap();
+        }
+        let mut found = Vec::new();
+        discover_kilo(dir.path(), &mut found);
+        let mut names: Vec<_> = found
+            .iter()
+            .map(|p| p.file_name().unwrap().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        assert_eq!(names, ["kilo-beta.db", "kilo.db", "opencode-nightly.db"]);
+        // KILO_DB names the database itself.
+        let mut found = Vec::new();
+        discover_kilo(&dir.path().join("notes.db"), &mut found);
+        assert_eq!(found, [dir.path().join("notes.db")]);
     }
 
     #[test]

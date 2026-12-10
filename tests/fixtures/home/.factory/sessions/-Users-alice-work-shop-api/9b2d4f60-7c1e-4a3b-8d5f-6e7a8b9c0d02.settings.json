@@ -1,0 +1,12 @@
+{
+  "model": "example-model-3",
+  "tags": [
+    {
+      "name": "subagent",
+      "metadata": {
+        "callingSessionId": "9b2d4f60-7c1e-4a3b-8d5f-6e7a8b9c0d01",
+        "callingToolUseId": "toolu_09"
+      }
+    }
+  ]
+}

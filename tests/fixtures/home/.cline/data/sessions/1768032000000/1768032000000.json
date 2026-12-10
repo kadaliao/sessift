@@ -1,0 +1,21 @@
+{
+	"version": 1,
+	"session_id": "1768032000000",
+	"source": "vscode",
+	"pid": 777,
+	"started_at": "2026-01-10T08:00:00.000Z",
+	"status": "completed",
+	"interactive": true,
+	"provider": "anthropic",
+	"model": "claude-sonnet-4-6",
+	"cwd": "/Users/alice/work/logs",
+	"workspace_root": "/Users/alice/work/logs",
+	"enable_tools": true,
+	"enable_spawn": false,
+	"enable_teams": false,
+	"metadata": {
+		"title": "整理日志格式",
+		"migratedFromLegacyTask": true
+	},
+	"messages_path": "/Users/alice/.cline/data/sessions/1768032000000/1768032000000.messages.json"
+}

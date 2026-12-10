@@ -14,7 +14,10 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::{ImageRef, Item, JsonlFormat, Meta, Role, str_at, text_blocks, time_ms};
+use super::{
+    ImageRef, Item, JsonlFormat, Meta, Role, key_values, percent_decode, plain, str_at,
+    text_blocks, time_ms,
+};
 
 pub struct Grok;
 
@@ -213,26 +216,6 @@ fn cwd_from_dir(session_dir: &Path) -> Option<String> {
     }
     let name = group.file_name()?.to_str()?;
     name.starts_with("%2F").then(|| percent_decode(name))
-}
-
-fn percent_decode(s: &str) -> String {
-    let hex = |b: u8| (b as char).to_digit(16).map(|d| d as u8);
-    let bytes = s.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'%'
-            && i + 2 < bytes.len()
-            && let (Some(hi), Some(lo)) = (hex(bytes[i + 1]), hex(bytes[i + 2]))
-        {
-            out.push(hi << 4 | lo);
-            i += 3;
-        } else {
-            out.push(bytes[i]);
-            i += 1;
-        }
-    }
-    String::from_utf8_lossy(&out).into_owned()
 }
 
 /// Prompt times (and the last compaction) from `updates.jsonl`, continuing where the last
@@ -580,27 +563,6 @@ pub fn render_call(name: &str, args: &Value) -> String {
             lines.join("\n")
         }
         _ => key_values(args),
-    }
-}
-
-/// One `key: value` line per field of an object; anything else as itself.
-fn key_values(v: &Value) -> String {
-    match v.as_object() {
-        Some(obj) => obj
-            .iter()
-            .map(|(k, v)| format!("{k}: {}", plain(v)))
-            .collect::<Vec<_>>()
-            .join("\n"),
-        None => plain(v),
-    }
-}
-
-/// Strings as themselves, null as nothing, anything else as compact JSON.
-fn plain(v: &Value) -> String {
-    match v {
-        Value::String(s) => s.clone(),
-        Value::Null => String::new(),
-        other => other.to_string(),
     }
 }
 

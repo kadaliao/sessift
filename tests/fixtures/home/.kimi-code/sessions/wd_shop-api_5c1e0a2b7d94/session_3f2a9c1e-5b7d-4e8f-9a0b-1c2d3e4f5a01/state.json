@@ -1,0 +1,26 @@
+{
+  "id": "session_3f2a9c1e-5b7d-4e8f-9a0b-1c2d3e4f5a01",
+  "version": 2,
+  "title": "迁移前先给订单表加索引",
+  "titleKind": "generated",
+  "isCustomTitle": false,
+  "lastPrompt": "",
+  "createdAt": 1772355600000,
+  "updatedAt": 1772355800000,
+  "archived": false,
+  "cwd": "/Users/alice/work/shop-api",
+  "agents": {
+    "main": {
+      "homedir": "/Users/alice/.kimi-code/sessions/wd_shop-api_5c1e0a2b7d94/session_3f2a9c1e-5b7d-4e8f-9a0b-1c2d3e4f5a01/agents/main",
+      "type": "main",
+      "parentAgentId": null
+    },
+    "agent-0": {
+      "homedir": "/Users/alice/.kimi-code/sessions/wd_shop-api_5c1e0a2b7d94/session_3f2a9c1e-5b7d-4e8f-9a0b-1c2d3e4f5a01/agents/agent-0",
+      "type": "sub",
+      "parentAgentId": "main"
+    }
+  },
+  "custom": {},
+  "lastTurnReason": "completed"
+}

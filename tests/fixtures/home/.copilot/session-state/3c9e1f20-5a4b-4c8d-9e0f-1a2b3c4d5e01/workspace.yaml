@@ -1,0 +1,12 @@
+id: 3c9e1f20-5a4b-4c8d-9e0f-1a2b3c4d5e01
+cwd: /Users/alice/work/blog
+git_root: /Users/alice/work/blog
+repository: alice/blog
+host_type: github
+branch: main
+client_name: cli
+name: 发布脚本：先备份再上传
+user_named: false
+summary_count: 0
+created_at: 2026-03-01T09:00:00.000Z
+updated_at: 2026-03-01T09:01:30.000Z

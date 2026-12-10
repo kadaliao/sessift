@@ -1,0 +1,62 @@
+{
+	"version": 1,
+	"updated_at": "2026-01-12T10:00:30.000Z",
+	"agent": "lead",
+	"sessionId": "1768032000000",
+	"messages": [
+		{
+			"role": "user",
+			"content": [
+				{
+					"type": "text",
+					"text": "<task>\n整理日志格式\n</task>"
+				},
+				{
+					"type": "text",
+					"text": "<environment_details>\n# Current Working Directory (/Users/alice/work/logs) Files\nlogger.ts\n</environment_details>"
+				}
+			],
+			"id": "msg_m1",
+			"ts": 1768032001000
+		},
+		{
+			"id": "msg_m2",
+			"role": "assistant",
+			"ts": 1768032005000,
+			"content": [
+				{
+					"type": "text",
+					"text": "改用结构化日志，每行一个 JSON。"
+				}
+			]
+		},
+		{
+			"id": "msg_m3",
+			"role": "user",
+			"ts": 1768212000000,
+			"content": "Warning: this is a legacy conversation, which means tool names may have changed. Please use the most up-to-date tools you are aware of."
+		},
+		{
+			"id": "msg_m4",
+			"role": "user",
+			"ts": 1768212010000,
+			"content": [
+				{
+					"type": "text",
+					"text": "<user_input mode=\"act\">再加上请求 ID</user_input>"
+				}
+			]
+		},
+		{
+			"id": "msg_m5",
+			"role": "assistant",
+			"ts": 1768212030000,
+			"content": [
+				{
+					"type": "text",
+					"text": "每行日志都带上了 request_id。"
+				}
+			]
+		}
+	]
+}

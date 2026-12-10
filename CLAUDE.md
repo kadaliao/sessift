@@ -1,6 +1,6 @@
 # sessift
 
-搜索、浏览、恢复 AI 编程助手会话（Claude Code、Codex、Pi、OpenCode、Grok 等）的命令行工具，覆盖本机和其他机器。机器之间不同步数据：查询时到各台机器现场查，只传结果。起因是 memex 在多机场景下太慢，见 `docs/plan.md` 的"背景"一节。
+搜索、浏览、恢复 AI 编程助手会话（Claude Code、Codex、Pi、OpenCode、Grok、Antigravity 等 17 种）的命令行工具，覆盖本机和其他机器。机器之间不同步数据：查询时到各台机器现场查，只传结果。起因是 memex 在多机场景下太慢，见 `docs/plan.md` 的"背景"一节。
 
 ## 当前状态（2026-12-10）
 
@@ -16,6 +16,7 @@
 - 2026-11-08 v0.3.3：远端是 macOS 时，恢复 Claude 会话前先检查钥匙串，SSH 会话里读不到就提示输入密码解锁（原来 Claude 直接要求 /login）；README 写了用 `claude setup-token` 免输密码的办法。只改了客户端。
 - 2026-11-26 v0.4.0：预览和全文默认最新的在前，`O` 切换；全文改成可以向两头扩展的窗口；列表和搜索结果突出 agent 生成的标题（Claude `ai-title` 提前，新读 Codex 的 `session_index.jsonl`），Claude 的回顾成为 `summary` 记录。协议加了 `read.record_chars`、`SearchHit.title`。见 `docs/plan.md` 的"阶段 6"。
 - 2026-12-10 v0.5.0：桌面窗口 `sessift-gui`（`gui/`，egui），macOS 原生的样子，工具调用折叠、显示图片。协议加了 `image` 操作和 `RecordView.images`，解析器记下图片在行里的位置（不进索引，没升 `VERSION`）。发版文件改由 `scripts/release.sh` 生成，App 是签名公证过的 `Sessift.app`（磁盘映像）；Homebrew 加了 cask `sessift-gui`，依赖 formula `sessift`，一条命令两个都装。mm 的远端服务已更新。
+- 2026-12-11 v0.6.0：新增 12 个来源：Antigravity CLI、Gemini CLI、Qwen Code、Copilot CLI、Cursor CLI、Factory Droid、Kimi Code、Goose、Crush、Kilo Code、Cline、Roo Code。只有 Antigravity 用真实会话核对过，其余按源码或发布包实现，见 `docs/plan.md` 的"阶段 7"。服务端也要更新才能查到远端的新来源（mm 已更新）。
 - **待用户决定**：向量检索做不做（评测里换了说法的 7 条查询全部找不到，其余已全部进前 10）；要不要在索引时屏蔽明文密钥。
 - 代码在 GitHub：https://github.com/kadaliao/sessift （公开仓库，文档和示例里不要出现私人环境信息和真实会话内容）。
 
@@ -26,7 +27,7 @@
 | `README.md` | 面向新用户的简要说明：功能、安装、按键、多机配置、命令、性能、截图（`docs/images/`）。不写开发细节，不提 memex |
 | `docs/plan.md` | 背景、设计原则、路线图、各阶段方案与结果，阶段 2 的详细方案 |
 | `docs/remote-protocol.md` | 远程协议：帧格式、握手、操作、错误码、broker 消息、连接可靠性 |
-| `docs/formats.md` | Claude、Codex、Pi、OpenCode、Grok 会话记录的格式要点和解析规则 |
+| `docs/formats.md` | 各来源会话记录的格式要点和解析规则 |
 
 ## 代码地图
 
@@ -53,7 +54,7 @@
 | `src/output.rs` | CLI 的 text、jsonl、json 输出 |
 | `src/text.rs`、`src/timefmt.rs` | CJK 安全的截断与宽度、终端控制字符清理；时间解析与格式化 |
 | `src/install.rs` | `sessift remote install` |
-| `tests/` | `cli.rs` 端到端（本地命令代替 SSH），`native.rs` 自研索引，`protocol.rs` 协议层；`fixtures/home/` 是虚构的各来源会话 |
+| `tests/` | `cli.rs` 端到端（本地命令代替 SSH），`native.rs` 自研索引，`protocol.rs` 协议层；`fixtures/home/` 是虚构的各来源会话，`fixtures/home-db/` 是 SQLite 样本的建库 SQL（`X.sql` 在临时 HOME 里建成 `X`） |
 | `scripts/release.sh` | 发版用的文件：命令行压缩包，签名公证过的 `Sessift.app` 磁盘映像（`gui/macos/` 里是 App 的 `Info.plist` 和图标） |
 | `scripts/bench.py` | 命令行延迟基准；装了 memex 时同时测它作对照 |
 | `scripts/eval.py` | 搜索质量评测，数据在 `~/.sessift/eval/`（真实内容，不进仓库） |
@@ -72,7 +73,7 @@ scripts/bench.py --sessift target/release/sessift               # 延迟基准
 scripts/eval.py --sessift target/release/sessift --compare defaults   # 搜索质量，改排序或解析后跑
 ```
 
-- 集成测试用 `fixture` 后端（`SESSIFT_FIXTURE=<json>`）提供确定数据，`SESSIFT_FIXTURE_DELAY_MS` 注入延迟，`SESSIFT_TEST_NOISE=1` 模拟远端 shell 杂讯。自研索引的测试用 `tests/fixtures/home/` 里的虚构会话（布局和真实 HOME 一致）。
+- 集成测试用 `fixture` 后端（`SESSIFT_FIXTURE=<json>`）提供确定数据，`SESSIFT_FIXTURE_DELAY_MS` 注入延迟，`SESSIFT_TEST_NOISE=1` 模拟远端 shell 杂讯。自研索引的测试用 `tests/fixtures/home/` 里的虚构会话（布局和真实 HOME 一致），加上 `tests/fixtures/home-db/` 建出来的数据库；Crush 的 `projects.json` 里写的是 `$HOME`，测试时换成临时目录。
 - 搜索质量评测 `scripts/eval.py`：一组"凭印象找某个会话"的查询（标注了目标会话）和一组主题查询，输出 MRR@10、前 10 命中数、前 10 里自动线程的个数和延迟。查询格式见脚本开头。排序参数可以用 `SESSIFT_RANK` 临时覆盖（如 `--env SESSIFT_RANK=cross=0,title=0`），在同一份索引上比较。
 - README 的 GIF 用 `scripts/screenshots/run.sh` 重新生成：虚构的会话分在两台假机器上，在独立的 tmux 里跑真实的界面（herdr 那段用假 HOME 里单独的 herdr，只链接本仓库的插件），每按一次键截一帧，按键显示在窗口下方（需要 tmux、herdr、Chrome、ffmpeg、Playwright 和 Maple Mono NF CN 字体）。场景和每帧停留时间在 `record.py` 里改。改了界面后重新生成。
 
@@ -86,6 +87,7 @@ scripts/eval.py --sessift target/release/sessift --compare defaults   # 搜索�
 - 文档、界面文案和提交说明都用中文。
 - 协议要向前兼容：新字段加 `#[serde(default)]`；新增的通知类消息，旧端收到会忽略；新增操作，旧端回 `unsupported`，客户端要能降级（参考 `context` 的处理）。
 - 所有远程操作都是只读的，所以 broker 可以换连接重试。新增有副作用的操作时要重新考虑这一点。
+- 加新来源要改的地方：`src/index/source/<来源>.rs` 和 `mod.rs` 里 `Kind` 的各处（`ALL`、名字、版本、`is_jsonl`/`is_database`、`Roots`、发现、解析、读回、恢复命令）；旁边的文件改了也要重读的，在 `ingest.rs` 的 `scan` 里算上；`cli.rs` 的 `--source` 说明和 `CURRENT_SESSION_VARS`（`tests/cli.rs` 清掉同样的变量）；`tui/theme.rs` 和 `gui/src/style.rs` 的颜色、名字，`gui/src/app.rs` 的 `SOURCES`；样本和 `tests/native.rs`、`tests/cli.rs` 里的数目；`docs/formats.md`、README 的来源表、`skills/sessift/SKILL.md`。
 
 ## 环境
 
@@ -118,4 +120,5 @@ scripts/eval.py --sessift target/release/sessift --compare defaults   # 搜索�
 - **herdr 新开 tab 后不能马上 `pane run`**：shell 还没进入行编辑时，敲进去的字会先被终端原样回显一遍，提示符出来后 shell 又显示一遍。`herdr.rs` 先读 pane 等屏幕出现内容、稳定 150ms（最多 3 秒）再敲。
 - **浮层的左边框压在双宽字上会消失**：ratatui 输出差异时，一个双宽字后面那一格直接跳过，浮层左边一格的中文跨进来，就把边框那一格吃掉了。sessift 的浮层用 `view.rs` 的 `clear_overlay`（把跨进来的字换成空格）；herdr 0.9.5 的 popup 有同样的问题，插件把浮层宽度设成 100%，让左边框挨着侧栏的单宽分隔线。
 - **macOS 上 SSH 会话里的钥匙串是锁着的**：哪怕屏幕前已经登录，SSH 会话读钥匙串也返回 36（errSecInteractionNotAllowed），Claude 读不到 `Claude Code-credentials`，会要求 /login（`claude auth status` 显示 `"loggedIn": false`）。`security unlock-keychain` 只对当前这条 SSH 连接有效，新连接又是锁着的。Claude 用 `security find-generic-password` 命令读钥匙串，所以同一会话里先解锁就行。`pick.rs` 的 `CLAUDE_UNLOCK` 在远端恢复前检查并提示解锁，设了 `CLAUDE_CODE_OAUTH_TOKEN` 就跳过；条目存在但锁着时，不带 `-w` 的查询照样成功，只有读值才会失败。
+- **打开别的工具的 SQLite 用 `source::open_database`**：WAL 模式的库在没人用时没有 `-wal`、`-shm`，只读打开要么失败（缺 `-shm`），要么在别人的目录里留下这两个文件；这时没人在写，按 `immutable=1` 打开。判断变化看 `-wal`（`Kind::is_database`），不看 `-shm`。
 - **超时不等于连接死了**：慢链路上大响应本来就可能超时。broker 只在后台探测确认不通之后才换连接，否则重连会越来越慢。

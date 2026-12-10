@@ -1,0 +1,8 @@
+{
+  "model": "example-model-3",
+  "reasoningEffort": "medium",
+  "interactionMode": "auto",
+  "autonomyLevel": "low",
+  "assistantActiveTimeMs": 42000,
+  "tags": []
+}

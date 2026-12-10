@@ -21,6 +21,24 @@ fn copy_dir(from: &Path, to: &Path) {
     }
 }
 
+/// Build the SQLite databases of the fixture home: `tests/fixtures/home-db/<path>.sql`
+/// becomes `<home>/<path>`.
+fn build_dbs(from: &Path, home: &Path) {
+    for entry in std::fs::read_dir(from).unwrap().flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if entry.file_type().unwrap().is_dir() {
+            build_dbs(&entry.path(), &home.join(&name));
+        } else if let Some(db) = name.strip_suffix(".sql") {
+            std::fs::create_dir_all(home).unwrap();
+            let sql = std::fs::read_to_string(entry.path()).unwrap();
+            rusqlite::Connection::open(home.join(db))
+                .unwrap()
+                .execute_batch(&sql)
+                .unwrap();
+        }
+    }
+}
+
 struct Env {
     _dir: tempfile::TempDir,
     home: PathBuf,
@@ -35,6 +53,14 @@ fn env() -> Env {
         &Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/home"),
         &home,
     );
+    build_dbs(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/home-db"),
+        &home,
+    );
+    // Crush's project registry holds absolute paths; the fixture has `$HOME` in their place.
+    let registry = home.join(".local/share/crush/projects.json");
+    let text = std::fs::read_to_string(&registry).unwrap();
+    std::fs::write(&registry, text.replace("$HOME", &home.to_string_lossy())).unwrap();
     // OpenCode keeps its sessions in SQLite; build the fixture database from SQL.
     let opencode = home.join(".local/share/opencode");
     std::fs::create_dir_all(&opencode).unwrap();
@@ -81,8 +107,29 @@ fn search(index: &NativeIndex, query: &str) -> Vec<sessift::model::SearchHit> {
 #[test]
 fn chinese_word_mid_sentence_is_found_and_shown_in_place() {
     let env = env();
-    let hits = search(&env.index, "回滚");
-    for source in ["claude", "codex", "pi", "opencode", "grok"] {
+    // Every source has a hit; more than the default number of results.
+    let mut req = SearchRequest::new("回滚");
+    req.limit = 100;
+    let hits = env.index.search(&req).unwrap();
+    for source in [
+        "claude",
+        "codex",
+        "pi",
+        "opencode",
+        "grok",
+        "antigravity",
+        "copilot",
+        "droid",
+        "gemini",
+        "qwen",
+        "cursor",
+        "kimi",
+        "goose",
+        "crush",
+        "kilo",
+        "cline",
+        "roo",
+    ] {
         let hit = hits
             .iter()
             .find(|h| h.source == source && h.snippet.contains("在那之前回滚还来得及"))
@@ -246,7 +293,7 @@ fn appended_rewritten_and_deleted_transcripts_are_picked_up() {
 fn rebuild_starts_from_scratch() {
     let env = env();
     let first = env.index.refresh(&Options::default()).unwrap().unwrap();
-    assert_eq!(first.files_parsed, 15);
+    assert_eq!(first.files_parsed, 44);
     let again = env
         .index
         .refresh(&Options {
@@ -256,7 +303,7 @@ fn rebuild_starts_from_scratch() {
         .unwrap()
         .unwrap();
     assert!(again.rebuilt);
-    assert_eq!(again.files_parsed, 15);
+    assert_eq!(again.files_parsed, 44);
     assert!(!search(&env.index, "回滚").is_empty());
 }
 
@@ -372,6 +419,210 @@ fn opencode_sessions_follow_the_database() {
     assert_eq!(hits.len(), 1);
     assert_eq!(hits[0].source, "opencode");
     assert!(hits[0].snippet.contains("zebrafish"));
+}
+
+const AGY_MAIN: &str = "7a1c0e52-3b4d-4e6f-8a9b-0c1d2e3f4a01";
+const AGY_CHILD: &str = "7a1c0e52-3b4d-4e6f-8a9b-0c1d2e3f4a02";
+
+#[test]
+fn antigravity_conversations_take_titles_from_the_summaries() {
+    let env = env();
+    let sessions = sessions_of(&env.index, "antigravity");
+    assert_eq!(sessions.len(), 2, "{sessions:#?}");
+    let main = sessions.iter().find(|s| s.session_id == AGY_MAIN).unwrap();
+    // The generated title, not the first prompt.
+    assert_eq!(main.title.as_deref(), Some("博客发布前先备份"));
+    assert_eq!(main.project, "blog posts");
+    assert_eq!(main.kind.as_deref(), Some("main"));
+    assert_eq!(main.message_count, Some(4));
+    assert_eq!(
+        main.resume_cmd.as_deref(),
+        Some(
+            format!("cd '/Users/alice/work/blog posts' && agy --conversation {AGY_MAIN}").as_str()
+        )
+    );
+    let child = sessions.iter().find(|s| s.session_id == AGY_CHILD).unwrap();
+    assert_eq!(child.kind.as_deref(), Some("subagent"));
+    assert_eq!(
+        child.title.as_deref(),
+        Some("为发布脚本写一段说明，讲清楚备份放在哪里")
+    );
+
+    // A new title in conversation_summaries.db alone: no transcript is parsed.
+    let root = env.home.join(".gemini/antigravity-cli");
+    rusqlite::Connection::open(root.join("conversation_summaries.db"))
+        .unwrap()
+        .execute(
+            "UPDATE conversation_summaries SET title = '发布脚本的备份和回滚' WHERE conversation_id = ?1",
+            [AGY_MAIN],
+        )
+        .unwrap();
+    let report = env.index.refresh(&Options::default()).unwrap().unwrap();
+    assert_eq!(report.files_parsed, 0, "{report:?}");
+    let renamed = sessions_of(&env.index, "antigravity")
+        .into_iter()
+        .find(|s| s.session_id == AGY_MAIN)
+        .unwrap();
+    assert_eq!(renamed.title.as_deref(), Some("发布脚本的备份和回滚"));
+
+    // A new step: only it is parsed, and the title stays.
+    append(
+        &root.join(format!(
+            "brain/{AGY_MAIN}/.system_generated/logs/transcript_full.jsonl"
+        )),
+        r#"{"step_index":10,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"2026-03-01T09:05:00Z","content":"<USER_REQUEST>\nzebrafish 也备份吗\n</USER_REQUEST>"}"#,
+    );
+    let report = env.index.refresh(&Options::default()).unwrap().unwrap();
+    assert_eq!(report.records_added, 1, "{report:?}");
+    let hits = search(&env.index, "zebrafish");
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].source, "antigravity");
+    assert_eq!(hits[0].title.as_deref(), Some("发布脚本的备份和回滚"));
+}
+
+const GEMINI_MAIN: &str = "5d1e2f3a-6b7c-4d8e-9f01-23456789abcd";
+
+fn gemini_session(home: &Path) -> PathBuf {
+    home.join(".gemini/tmp/billing/chats/session-2026-11-20T09-15-5d1e2f3a.jsonl")
+}
+
+#[test]
+fn gemini_sessions_replay_their_change_log() {
+    let env = env();
+    let sessions = sessions_of(&env.index, "gemini");
+    assert_eq!(sessions.len(), 3, "{sessions:#?}");
+    let resume = format!("cd /Users/alice/work/billing && gemini --resume {GEMINI_MAIN}");
+    let main = sessions
+        .iter()
+        .find(|s| s.session_id == GEMINI_MAIN)
+        .unwrap();
+    // The generated summary, not the first prompt.
+    assert_eq!(main.title.as_deref(), Some("账单表迁移前的备份与外键检查"));
+    assert_eq!(main.project, "billing");
+    assert_eq!(main.cwd.as_deref(), Some("/Users/alice/work/billing"));
+    assert_eq!(main.kind.as_deref(), Some("main"));
+    // The reply that was rewound is gone.
+    assert_eq!(main.message_count, Some(4));
+    assert_eq!(main.resume_cmd.as_deref(), Some(resume.as_str()));
+    let child = sessions
+        .iter()
+        .find(|s| s.kind.as_deref() == Some("subagent"))
+        .unwrap();
+    assert_eq!(child.session_id, "codebase_investigator-8f3a2c");
+    assert_eq!(
+        child.title.as_deref(),
+        Some("找出所有引用 invoices 表的外键")
+    );
+    assert_eq!(child.resume_cmd.as_deref(), Some(resume.as_str()));
+    // A file from before the JSONL format.
+    let legacy = sessions
+        .iter()
+        .find(|s| s.session_id == "1b2c3d4e-5f60-4a71-8b92-a3b4c5d6e7f8")
+        .unwrap();
+    assert_eq!(
+        legacy.title.as_deref(),
+        Some("给 invoices 加一个 paid_at 字段")
+    );
+    assert_eq!(legacy.kind.as_deref(), Some("main"));
+
+    // The last reply written again (its token counts), then a new prompt: the reply's
+    // records are replaced and the prompt added; nothing before them is touched.
+    let path = gemini_session(&env.home);
+    let text = std::fs::read_to_string(&path).unwrap();
+    let reply = text
+        .lines()
+        .rfind(|l| l.contains(r#""id":"b7e1c2d3-0005""#))
+        .unwrap()
+        .replace(r#""total":2400"#, r#""total":2500"#);
+    append(&path, &reply);
+    append(
+        &path,
+        r#"{"id":"b7e1c2d3-0006","timestamp":"2026-11-20T09:17:00.000Z","type":"user","content":[{"text":"pelican 表也要迁移吗"}]}"#,
+    );
+    let report = env.index.refresh(&Options::default()).unwrap().unwrap();
+    assert_eq!(report.files_parsed, 1, "{report:?}");
+    assert_eq!(report.records_added, 4, "{report:?}");
+    let hits = search(&env.index, "pelican");
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].source, "gemini");
+    assert_eq!(
+        hits[0].title.as_deref(),
+        Some("账单表迁移前的备份与外键检查")
+    );
+    let count = |index: &NativeIndex| {
+        sessions_of(index, "gemini")
+            .into_iter()
+            .find(|s| s.session_id == GEMINI_MAIN)
+            .unwrap()
+            .message_count
+    };
+    assert_eq!(count(&env.index), Some(5));
+
+    // Rewinding to the prompt takes it back out.
+    append(&path, r#"{"$rewindTo":"b7e1c2d3-0006"}"#);
+    let report = env.index.refresh(&Options::default()).unwrap().unwrap();
+    assert_eq!(report.records_added, 0, "{report:?}");
+    assert!(search(&env.index, "pelican").is_empty());
+    assert_eq!(count(&env.index), Some(4));
+}
+
+const QWEN_MAIN: &str = "3c4d5e6f-7a8b-4c9d-8e0f-1a2b3c4d5e6f";
+
+#[test]
+fn qwen_sessions_take_titles_from_title_records() {
+    let env = env();
+    let sessions = sessions_of(&env.index, "qwen");
+    assert_eq!(sessions.len(), 2, "{sessions:#?}");
+    let resume = format!("cd /Users/alice/work/ledger && qwen --resume {QWEN_MAIN}");
+    let main = sessions.iter().find(|s| s.session_id == QWEN_MAIN).unwrap();
+    assert_eq!(main.title.as_deref(), Some("月结脚本失败后的回滚"));
+    assert_eq!(main.project, "ledger");
+    assert_eq!(main.cwd.as_deref(), Some("/Users/alice/work/ledger"));
+    assert_eq!(main.kind.as_deref(), Some("main"));
+    assert_eq!(main.message_count, Some(3));
+    assert_eq!(main.resume_cmd.as_deref(), Some(resume.as_str()));
+    let child = sessions
+        .iter()
+        .find(|s| s.session_id == "agent-a1b2c3d4")
+        .unwrap();
+    assert_eq!(child.kind.as_deref(), Some("subagent"));
+    // The task from the subagent's .meta.json.
+    assert_eq!(child.title.as_deref(), Some("检查月结脚本的幂等性"));
+    assert_eq!(child.resume_cmd.as_deref(), Some(resume.as_str()));
+
+    // A new prompt: only it is parsed.
+    let path = env
+        .home
+        .join(".qwen/projects/-Users-alice-work-ledger/chats")
+        .join(format!("{QWEN_MAIN}.jsonl"));
+    append(
+        &path,
+        &format!(
+            r#"{{"uuid":"q10","parentUuid":"q9","sessionId":"{QWEN_MAIN}","timestamp":"2026-11-21T10:05:00.000Z","type":"user","cwd":"/Users/alice/work/ledger","message":{{"role":"user","parts":[{{"text":"narwhal 账户也回滚了吗"}}]}}}}"#
+        ),
+    );
+    let report = env.index.refresh(&Options::default()).unwrap().unwrap();
+    assert_eq!(report.records_added, 1, "{report:?}");
+    let hits = search(&env.index, "narwhal");
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].source, "qwen");
+    assert_eq!(hits[0].title.as_deref(), Some("月结脚本失败后的回滚"));
+
+    // Renamed by the user: the new title wins over the generated one.
+    append(
+        &path,
+        &format!(
+            r#"{{"uuid":"q11","parentUuid":"q10","sessionId":"{QWEN_MAIN}","timestamp":"2026-11-21T10:06:00.000Z","type":"system","subtype":"custom_title","cwd":"/Users/alice/work/ledger","systemPayload":{{"customTitle":"月结回滚记录","titleSource":"manual"}}}}"#
+        ),
+    );
+    let report = env.index.refresh(&Options::default()).unwrap().unwrap();
+    assert_eq!(report.files_parsed, 1, "{report:?}");
+    assert_eq!(report.records_added, 0, "{report:?}");
+    let renamed = sessions_of(&env.index, "qwen")
+        .into_iter()
+        .find(|s| s.session_id == QWEN_MAIN)
+        .unwrap();
+    assert_eq!(renamed.title.as_deref(), Some("月结回滚记录"));
 }
 
 const GROK_MAIN: &str = "01a2c3d4-0000-7000-8000-00000000e001";
@@ -668,11 +919,14 @@ fn images_are_listed_with_their_records_and_read_back() {
     const PNG_1X1: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
     let env = env();
     env.index.refresh(&Options::default()).unwrap();
-    // A pasted screenshot (Claude), a tool result's image (Pi), a data URL (Grok).
+    // A pasted screenshot (Claude), a tool result's image (Pi), a data URL (Grok), images
+    // in database rows (Goose, Crush).
     for (source, role) in [
         ("claude", "user"),
         ("pi", "tool_result"),
         ("grok", "tool_result"),
+        ("goose", "user"),
+        ("crush", "user"),
     ] {
         let mut found = None;
         for session in sessions_of(&env.index, source) {
@@ -720,4 +974,695 @@ fn images_are_listed_with_their_records_and_read_back() {
         };
         assert!(env.index.image(&elsewhere).is_err(), "{source}");
     }
+}
+
+const COPILOT_MAIN: &str = "3c9e1f20-5a4b-4c8d-9e0f-1a2b3c4d5e01";
+
+#[test]
+fn copilot_sessions_take_names_from_their_workspace() {
+    let env = env();
+    let sessions = sessions_of(&env.index, "copilot");
+    assert_eq!(sessions.len(), 3, "{sessions:#?}");
+    let main = sessions
+        .iter()
+        .find(|s| s.session_id == COPILOT_MAIN)
+        .unwrap();
+    // The name in workspace.yaml, not the first prompt.
+    assert_eq!(main.title.as_deref(), Some("发布脚本：先备份再上传"));
+    assert_eq!(main.project, "blog");
+    assert_eq!(main.kind.as_deref(), Some("main"));
+    assert_eq!(main.message_count, Some(4));
+    assert_eq!(
+        main.resume_cmd.as_deref(),
+        Some(format!("cd /Users/alice/work/blog && copilot --resume={COPILOT_MAIN}").as_str())
+    );
+    let fork = sessions
+        .iter()
+        .find(|s| s.kind.as_deref() == Some("fork"))
+        .unwrap();
+    assert_eq!(
+        fork.message_count,
+        Some(2),
+        "the copied history is left out"
+    );
+    assert!(sessions.iter().any(|s| s.kind.as_deref() == Some("exec")));
+
+    // A new name in workspace.yaml alone: the log is read again, no record is added.
+    let dir = env.home.join(".copilot/session-state").join(COPILOT_MAIN);
+    let ws = std::fs::read_to_string(dir.join("workspace.yaml"))
+        .unwrap()
+        .replace("name: 发布脚本：先备份再上传", "name: 发布前先备份");
+    std::fs::write(dir.join("workspace.yaml"), ws).unwrap();
+    let report = env.index.refresh(&Options::default()).unwrap().unwrap();
+    assert_eq!(
+        (report.files_parsed, report.records_added),
+        (1, 0),
+        "{report:?}"
+    );
+    let renamed = sessions_of(&env.index, "copilot")
+        .into_iter()
+        .find(|s| s.session_id == COPILOT_MAIN)
+        .unwrap();
+    assert_eq!(renamed.title.as_deref(), Some("发布前先备份"));
+
+    // A new event: only it is parsed, and the name stays.
+    append(
+        &dir.join("events.jsonl"),
+        r#"{"type":"user.message","data":{"content":"zebrafish 的图片也备份吗","source":"user"},"id":"3c9e1f20-0000-4000-8000-000000000099","timestamp":"2026-03-01T09:05:00.000Z","parentId":"3c9e1f20-0000-4000-8000-000000000018"}"#,
+    );
+    let report = env.index.refresh(&Options::default()).unwrap().unwrap();
+    assert_eq!(report.records_added, 1, "{report:?}");
+    let hits = search(&env.index, "zebrafish");
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].source, "copilot");
+    assert_eq!(hits[0].title.as_deref(), Some("发布前先备份"));
+}
+
+const DROID_MAIN: &str = "9b2d4f60-7c1e-4a3b-8d5f-6e7a8b9c0d01";
+const DROID_SUB: &str = "9b2d4f60-7c1e-4a3b-8d5f-6e7a8b9c0d02";
+
+#[test]
+fn droid_sessions_follow_their_header() {
+    let env = env();
+    let sessions = sessions_of(&env.index, "droid");
+    assert_eq!(sessions.len(), 4, "{sessions:#?}");
+    let main = sessions
+        .iter()
+        .find(|s| s.session_id == DROID_MAIN)
+        .unwrap();
+    assert_eq!(main.title.as_deref(), Some("给支付回调加重试"));
+    assert_eq!(main.project, "shop-api");
+    assert_eq!(main.kind.as_deref(), Some("main"));
+    assert_eq!(main.message_count, Some(4));
+    assert_eq!(
+        main.resume_cmd.as_deref(),
+        Some(format!("cd /Users/alice/work/shop-api && droid --resume {DROID_MAIN}").as_str())
+    );
+    let sub = sessions.iter().find(|s| s.session_id == DROID_SUB).unwrap();
+    assert_eq!(sub.kind.as_deref(), Some("subagent"));
+    assert_eq!(
+        sub.resume_cmd.as_deref(),
+        Some(format!("cd /Users/alice/work/shop-api && droid --resume {DROID_MAIN}").as_str())
+    );
+    let exec = sessions
+        .iter()
+        .find(|s| s.kind.as_deref() == Some("exec"))
+        .unwrap();
+    // "New Session" is Droid's placeholder: the first prompt stands in.
+    assert_eq!(
+        exec.title.as_deref(),
+        Some("Summarize the open TODOs in src/")
+    );
+    let side = sessions
+        .iter()
+        .find(|s| s.kind.as_deref() == Some("fork"))
+        .unwrap();
+    assert_eq!(
+        side.message_count,
+        Some(2),
+        "the copied history is left out"
+    );
+
+    // A new message: only it is parsed.
+    let path = env
+        .home
+        .join(".factory/sessions/-Users-alice-work-shop-api")
+        .join(format!("{DROID_MAIN}.jsonl"));
+    append(
+        &path,
+        r#"{"type":"message","id":"6f1a2b3c-0000-4000-8000-000000000099","timestamp":"2026-03-08T09:10:00.000Z","message":{"role":"user","content":[{"type":"text","text":"zebrafish 订单也要去重吗"}]}}"#,
+    );
+    let report = env.index.refresh(&Options::default()).unwrap().unwrap();
+    assert_eq!(report.records_added, 1, "{report:?}");
+    assert_eq!(search(&env.index, "zebrafish").len(), 1);
+
+    // Droid renames a session by writing a new file with the header changed, and puts the
+    // old modification time back.
+    let modified = std::fs::metadata(&path).unwrap().modified().unwrap();
+    let text = std::fs::read_to_string(&path).unwrap().replacen(
+        r#""title":"给支付回调加重试""#,
+        r#""title":"支付回调重试与去重","isSessionTitleManuallySet":true"#,
+        1,
+    );
+    let tmp = path.with_extension("jsonl.tmp");
+    std::fs::write(&tmp, text).unwrap();
+    std::fs::rename(&tmp, &path).unwrap();
+    std::fs::File::options()
+        .write(true)
+        .open(&path)
+        .unwrap()
+        .set_modified(modified)
+        .unwrap();
+    let report = env.index.refresh(&Options::default()).unwrap().unwrap();
+    assert_eq!(report.files_parsed, 1, "{report:?}");
+    let renamed = sessions_of(&env.index, "droid")
+        .into_iter()
+        .find(|s| s.session_id == DROID_MAIN)
+        .unwrap();
+    assert_eq!(renamed.title.as_deref(), Some("支付回调重试与去重"));
+    let hits = search(&env.index, "zebrafish");
+    assert_eq!(hits.len(), 1, "no duplicates after the re-parse");
+    assert_eq!(hits[0].title.as_deref(), Some("支付回调重试与去重"));
+}
+
+const CURSOR_MAIN: &str = "4b8e2f10-6c3d-4a1e-9f20-7d5c3b1a0e01";
+const CURSOR_CHILD: &str = "4b8e2f10-6c3d-4a1e-9f20-7d5c3b1a0e02";
+const CURSOR_ACP: &str = "4b8e2f10-6c3d-4a1e-9f20-7d5c3b1a0e03";
+
+#[test]
+fn cursor_chats_follow_their_store() {
+    let env = env();
+    let sessions = sessions_of(&env.index, "cursor");
+    assert_eq!(sessions.len(), 3, "{sessions:#?}");
+    let main = sessions
+        .iter()
+        .find(|s| s.session_id == CURSOR_MAIN)
+        .unwrap();
+    assert_eq!(main.title.as_deref(), Some("整理花园传感器的告警阈值"));
+    assert_eq!(main.project, "garden");
+    assert_eq!(main.cwd.as_deref(), Some("/Users/alice/work/garden"));
+    assert_eq!(main.kind.as_deref(), Some("main"));
+    assert_eq!(main.message_count, Some(5));
+    assert_eq!(
+        main.resume_cmd.as_deref(),
+        Some(
+            format!("cd /Users/alice/work/garden && cursor-agent --resume {CURSOR_MAIN}").as_str()
+        )
+    );
+    let child = sessions
+        .iter()
+        .find(|s| s.session_id == CURSOR_CHILD)
+        .unwrap();
+    assert_eq!(child.kind.as_deref(), Some("subagent"));
+    assert_eq!(
+        child.resume_cmd.as_deref(),
+        main.resume_cmd.as_deref(),
+        "a subagent reopens its chat"
+    );
+    let acp = sessions
+        .iter()
+        .find(|s| s.session_id == CURSOR_ACP)
+        .unwrap();
+    assert_eq!(acp.title.as_deref(), Some("给 README 加一段安装说明"));
+    assert_eq!(acp.resume_cmd, None);
+
+    // A new message and a new name: Cursor writes the blobs and a new root, then points the
+    // meta row at it. Only that chat is read again.
+    let bucket = "11935ad31c3dac0ccf81b30cfe7b7ca7";
+    let db = env
+        .home
+        .join(format!(".cursor/chats/{bucket}/{CURSOR_MAIN}/store.db"));
+    let hex = |b: &[u8]| b.iter().map(|x| format!("{x:02x}")).collect::<String>();
+    let unhex = |s: &str| {
+        (0..s.len())
+            .step_by(2)
+            .map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap())
+            .collect::<Vec<u8>>()
+    };
+    let conn = rusqlite::Connection::open(&db).unwrap();
+    let meta_hex: String = conn
+        .query_row("SELECT value FROM meta WHERE key = '0'", [], |r| r.get(0))
+        .unwrap();
+    let mut meta: serde_json::Value = serde_json::from_slice(&unhex(&meta_hex)).unwrap();
+    let root_id = meta["latestRootBlobId"].as_str().unwrap().to_string();
+    let mut root: Vec<u8> = conn
+        .query_row("SELECT data FROM blobs WHERE id = ?1", [&root_id], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    let message =
+        r#"{"role":"assistant","content":[{"type":"text","text":"zebrafish 传感器也一样处理。"}]}"#;
+    let message_id = [0xab_u8; 32];
+    // Field 1 (a message), length 32.
+    root.extend_from_slice(&[0x0a, 32]);
+    root.extend_from_slice(&message_id);
+    let new_root = [0xcd_u8; 32];
+    conn.execute(
+        "INSERT INTO blobs VALUES (?1, ?2), (?3, ?4)",
+        rusqlite::params![hex(&message_id), message.as_bytes(), hex(&new_root), root],
+    )
+    .unwrap();
+    meta["latestRootBlobId"] = hex(&new_root).into();
+    meta["name"] = "花园告警阈值".into();
+    conn.execute(
+        "UPDATE meta SET value = ?1 WHERE key = '0'",
+        [hex(meta.to_string().as_bytes())],
+    )
+    .unwrap();
+    drop(conn);
+    let report = env.index.refresh(&Options::default()).unwrap().unwrap();
+    assert_eq!(report.files_parsed, 1, "{report:?}");
+    let hits = search(&env.index, "zebrafish");
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].source, "cursor");
+    assert_eq!(hits[0].role, "assistant");
+    assert_eq!(hits[0].title.as_deref(), Some("花园告警阈值"));
+    let page = env.index.read(&ReadRequest::new(CURSOR_MAIN)).unwrap();
+    assert_eq!(page.total, Some(10));
+    assert_eq!(
+        page.records.last().unwrap().text,
+        "zebrafish 传感器也一样处理。"
+    );
+}
+
+const KIMI_MAIN: &str = "session_3f2a9c1e-5b7d-4e8f-9a0b-1c2d3e4f5a01";
+const KIMI_FORK: &str = "session_3f2a9c1e-5b7d-4e8f-9a0b-1c2d3e4f5a02";
+
+#[test]
+fn kimi_sessions_follow_their_logs_and_state() {
+    let env = env();
+    let sessions = sessions_of(&env.index, "kimi");
+    assert_eq!(sessions.len(), 3, "{sessions:#?}");
+    let main = sessions.iter().find(|s| s.session_id == KIMI_MAIN).unwrap();
+    assert_eq!(main.title.as_deref(), Some("迁移前先给订单表加索引"));
+    assert_eq!(main.project, "shop-api");
+    assert_eq!(main.cwd.as_deref(), Some("/Users/alice/work/shop-api"));
+    assert_eq!(main.kind.as_deref(), Some("main"));
+    assert_eq!(main.message_count, Some(5));
+    let resume = format!("cd /Users/alice/work/shop-api && kimi --resume {KIMI_MAIN}");
+    assert_eq!(main.resume_cmd.as_deref(), Some(resume.as_str()));
+    let child = sessions
+        .iter()
+        .find(|s| s.session_id == format!("{KIMI_MAIN}/agent-0"))
+        .unwrap();
+    assert_eq!(child.kind.as_deref(), Some("subagent"));
+    assert_eq!(child.title.as_deref(), Some("确认 0042 有对应的 down 脚本"));
+    assert_eq!(child.resume_cmd.as_deref(), Some(resume.as_str()));
+    let fork = sessions.iter().find(|s| s.session_id == KIMI_FORK).unwrap();
+    assert_eq!(fork.kind.as_deref(), Some("fork"));
+    assert_eq!(fork.message_count, Some(2), "the copied history is skipped");
+
+    // A rename in state.json alone: both logs of the session are looked at, no line parsed.
+    let dir = env
+        .home
+        .join(".kimi-code/sessions/wd_shop-api_5c1e0a2b7d94")
+        .join(KIMI_MAIN);
+    let state = std::fs::read_to_string(dir.join("state.json"))
+        .unwrap()
+        .replace("\"迁移前先给订单表加索引\"", "\"订单索引上线\"")
+        .replace("\"titleKind\": \"generated\"", "\"titleKind\": \"custom\"");
+    std::fs::write(dir.join("state.json"), state).unwrap();
+    let report = env.index.refresh(&Options::default()).unwrap().unwrap();
+    assert_eq!(
+        (report.files_parsed, report.records_added),
+        (2, 0),
+        "{report:?}"
+    );
+    let renamed = sessions_of(&env.index, "kimi")
+        .into_iter()
+        .find(|s| s.session_id == KIMI_MAIN)
+        .unwrap();
+    assert_eq!(renamed.title.as_deref(), Some("订单索引上线"));
+
+    // A new prompt: only it is parsed.
+    append(
+        &dir.join("agents/main/wire.jsonl"),
+        r#"{"type":"context.append_message","agentId":"main","message":{"role":"user","content":[{"type":"text","text":"zebrafish 表也要加索引吗"}],"toolCalls":[],"origin":{"kind":"user"}},"time":1772356000000}"#,
+    );
+    let report = env.index.refresh(&Options::default()).unwrap().unwrap();
+    assert_eq!(
+        (report.files_parsed, report.records_added),
+        (1, 1),
+        "{report:?}"
+    );
+    let hits = search(&env.index, "zebrafish");
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].source, "kimi");
+    assert_eq!(hits[0].role, "user");
+    assert_eq!(hits[0].title.as_deref(), Some("订单索引上线"));
+}
+
+const GOOSE_MAIN: &str = "20260305_1";
+
+#[test]
+fn goose_sessions_follow_the_database() {
+    let env = env();
+    let sessions = sessions_of(&env.index, "goose");
+    // Goose's hidden internal session is not indexed.
+    assert_eq!(sessions.len(), 4, "{sessions:#?}");
+    let main = sessions
+        .iter()
+        .find(|s| s.session_id == GOOSE_MAIN)
+        .unwrap();
+    assert_eq!(main.title.as_deref(), Some("灌溉控制器固件升级后阀门不关"));
+    assert_eq!(main.kind.as_deref(), Some("main"));
+    assert_eq!(main.cwd.as_deref(), Some("/Users/alice/work/garden"));
+    assert_eq!(main.project, "garden");
+    assert_eq!(main.message_count, Some(5));
+    assert_eq!(
+        main.resume_cmd.as_deref(),
+        Some("cd /Users/alice/work/garden && goose session -r --session-id 20260305_1")
+    );
+    let kind_of = |id: &str| {
+        let s = sessions.iter().find(|s| s.session_id == id).unwrap();
+        (s.kind.as_deref(), s.resume_cmd.as_deref())
+    };
+    assert_eq!(
+        kind_of("20260305_2"),
+        (Some("subagent"), main.resume_cmd.as_deref())
+    );
+    assert_eq!(kind_of("20260306_1").0, Some("exec"));
+    // By default only conversations: no subagent, no scheduled run.
+    let listed: Vec<_> = env
+        .index
+        .sessions(&SessionsRequest {
+            filters: Filters {
+                source: Some("goose".into()),
+                ..Filters::default()
+            },
+            ..SessionsRequest::default()
+        })
+        .unwrap()
+        .into_iter()
+        .map(|s| s.session_id)
+        .collect();
+    assert_eq!(listed, ["20260308_1", GOOSE_MAIN]);
+
+    // A message committed while Goose still has the database open (it sits in the WAL) is
+    // found after the next refresh; only its session is read again.
+    let db = env.home.join(".local/share/goose/sessions/sessions.db");
+    let conn = rusqlite::Connection::open(&db).unwrap();
+    conn.execute(
+        "INSERT INTO messages (message_id, session_id, role, content_json, created_timestamp,
+                               metadata_json)
+         VALUES ('msg_a10', ?1, 'user', '[{\"type\":\"text\",\"text\":\"zebrafish 也要浇水吗\"}]',
+                 1772697900, '{\"userVisible\":true,\"agentVisible\":true}')",
+        [GOOSE_MAIN],
+    )
+    .unwrap();
+    assert!(
+        env.home
+            .join(".local/share/goose/sessions/sessions.db-wal")
+            .exists()
+    );
+    let report = env.index.refresh(&Options::default()).unwrap().unwrap();
+    assert_eq!(report.files_parsed, 1, "{report:?}");
+    assert_eq!(report.records_added as usize, {
+        let page = env.index.read(&ReadRequest::new(GOOSE_MAIN)).unwrap();
+        page.total.unwrap() as usize
+    });
+    let hits = search(&env.index, "zebrafish");
+    assert_eq!(hits.len(), 1, "{hits:#?}");
+    assert_eq!(hits[0].source, "goose");
+    assert_eq!(hits[0].role, "user");
+    drop(conn);
+}
+
+const CRUSH_MAIN: &str = "9b2f6c1e-4d3a-4f5b-8c7d-0e1f2a3b4c01";
+
+#[test]
+fn crush_sessions_follow_their_project_database() {
+    let env = env();
+    let sessions = sessions_of(&env.index, "crush");
+    // The title-generation session of older versions is not indexed.
+    assert_eq!(sessions.len(), 2, "{sessions:#?}");
+    let garden = env.home.join("work/garden").to_string_lossy().into_owned();
+    let main = sessions
+        .iter()
+        .find(|s| s.session_id == CRUSH_MAIN)
+        .unwrap();
+    assert_eq!(main.title.as_deref(), Some("修复传感器数据导出的时间列"));
+    assert_eq!(main.kind.as_deref(), Some("main"));
+    assert_eq!(main.cwd.as_deref(), Some(garden.as_str()));
+    assert_eq!(main.project, "garden");
+    assert_eq!(main.message_count, Some(6));
+    let resume = format!(
+        "cd {} && crush -s {CRUSH_MAIN}",
+        sessift::index::source::sh_quote(&garden)
+    );
+    assert_eq!(main.resume_cmd.as_deref(), Some(resume.as_str()));
+    let child = sessions
+        .iter()
+        .find(|s| s.session_id != CRUSH_MAIN)
+        .unwrap();
+    assert_eq!(child.kind.as_deref(), Some("subagent"));
+    assert_eq!(
+        child.title.as_deref(),
+        Some("找出所有调用 export.py 的地方")
+    );
+    assert_eq!(child.resume_cmd.as_deref(), Some(resume.as_str()));
+
+    // A new message is found after the next refresh; only its session is read again.
+    let db = env.home.join("work/garden/.crush/crush.db");
+    let conn = rusqlite::Connection::open(&db).unwrap();
+    conn.execute(
+        "INSERT INTO messages (id, session_id, role, parts, created_at, updated_at)
+         VALUES ('c0ffee00-0000-4000-8000-000000000012', ?1, 'user',
+                 '[{\"type\":\"text\",\"data\":{\"text\":\"zebrafish 的数据也导出吗\"}}]',
+                 1773043500, 1773043500)",
+        [CRUSH_MAIN],
+    )
+    .unwrap();
+    drop(conn);
+    let report = env.index.refresh(&Options::default()).unwrap().unwrap();
+    assert_eq!(report.files_parsed, 1, "{report:?}");
+    assert_eq!(report.records_added as usize, {
+        let page = env.index.read(&ReadRequest::new(CRUSH_MAIN)).unwrap();
+        page.total.unwrap() as usize
+    });
+    let hits = search(&env.index, "zebrafish");
+    assert_eq!(hits.len(), 1, "{hits:#?}");
+    assert_eq!(hits[0].source, "crush");
+    assert_eq!(hits[0].project, "garden");
+}
+
+const KILO_MAIN: &str = "ses_7c3a1e0f9ffeKiLoMaInSeSs01";
+const KILO_CHILD: &str = "ses_7c3a1e0f9ffeKiLoChIlDsS02";
+
+#[test]
+fn kilo_sessions_are_read_like_opencode() {
+    let env = env();
+    let sessions = sessions_of(&env.index, "kilo");
+    assert_eq!(sessions.len(), 2, "{sessions:#?}");
+    let main = sessions.iter().find(|s| s.session_id == KILO_MAIN).unwrap();
+    assert_eq!(main.title.as_deref(), Some("菜谱导入去重"));
+    assert_eq!(main.project, "recipes");
+    assert_eq!(main.kind.as_deref(), Some("main"));
+    assert_eq!(main.message_count, Some(4));
+    assert_eq!(
+        main.resume_cmd.as_deref(),
+        Some(format!("cd /Users/alice/work/recipes && kilo --session {KILO_MAIN}").as_str())
+    );
+    let child = sessions
+        .iter()
+        .find(|s| s.session_id == KILO_CHILD)
+        .unwrap();
+    assert_eq!(child.kind.as_deref(), Some("subagent"));
+    // Kilo's placeholder title gives way to the task.
+    assert_eq!(
+        child.title.as_deref(),
+        Some("列出 recipes.db 里标题重复的菜谱")
+    );
+
+    // A new message: its session is read again, whole.
+    let conn = rusqlite::Connection::open(env.home.join(".local/share/kilo/kilo.db")).unwrap();
+    conn.execute_batch(&format!(
+        "INSERT INTO message (id, session_id, time_created, time_updated, data) VALUES
+           ('msg_8d01000000ffKiLoFfAbCdEf', '{KILO_MAIN}', 1772960900000, 1772960900000,
+            '{{\"role\":\"user\",\"time\":{{\"created\":1772960900000}}}}');
+         INSERT INTO part (id, message_id, session_id, time_created, time_updated, data) VALUES
+           ('prt_8d01000000ffKiLoPtFfXyZa', 'msg_8d01000000ffKiLoFfAbCdEf', '{KILO_MAIN}',
+            1772960900000, 1772960900000, '{{\"type\":\"text\",\"text\":\"zebrafish 的菜谱也去重吗\"}}');
+         UPDATE session SET time_updated = 1772960900000 WHERE id = '{KILO_MAIN}';"
+    ))
+    .unwrap();
+    drop(conn);
+    let report = env.index.refresh(&Options::default()).unwrap().unwrap();
+    assert_eq!(
+        (report.files_parsed, report.records_added),
+        (1, 9),
+        "{report:?}"
+    );
+    let hits = search(&env.index, "zebrafish");
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].source, "kilo");
+    assert_eq!(hits[0].title.as_deref(), Some("菜谱导入去重"));
+    let kilo =
+        |hits: Vec<sessift::model::SearchHit>| hits.iter().filter(|h| h.source == "kilo").count();
+    assert_eq!(
+        kilo(search(&env.index, "回滚")),
+        1,
+        "the old records are replaced"
+    );
+}
+
+const CLINE_MAIN: &str = "1772442000000_q7xk2";
+const CLINE_MOVED: &str = "1768032000000";
+const CLINE_TASK: &str = "1771601400000";
+
+#[test]
+fn cline_sessions_from_the_store_and_task_folders() {
+    let env = env();
+    let sessions = sessions_of(&env.index, "cline");
+    // A session, its subagent, a task folder, and a task folder moved into the store, which
+    // is listed once.
+    assert_eq!(sessions.len(), 4, "{sessions:#?}");
+    let main = sessions
+        .iter()
+        .find(|s| s.session_id == CLINE_MAIN)
+        .unwrap();
+    assert_eq!(main.title.as_deref(), Some("支付库迁移前的检查"));
+    assert_eq!(main.kind.as_deref(), Some("main"));
+    assert_eq!(main.cwd.as_deref(), Some("/Users/alice/work/payments"));
+    assert_eq!(main.project, "payments");
+    assert_eq!(main.message_count, Some(5));
+    assert_eq!(main.started_ms, Some(1_772_442_000_000));
+    assert_eq!(
+        main.resume_cmd.as_deref(),
+        Some(format!("cd /Users/alice/work/payments && cline --id {CLINE_MAIN}").as_str())
+    );
+    let child = sessions
+        .iter()
+        .find(|s| s.session_id == format!("{CLINE_MAIN}__agent-3fk2"))
+        .unwrap();
+    assert_eq!(child.kind.as_deref(), Some("subagent"));
+    assert_eq!(
+        child.title.as_deref(),
+        Some("检查 0007 的回退脚本能否在预发执行")
+    );
+    assert_eq!(child.cwd, main.cwd, "from the root session's manifest");
+    assert_eq!(
+        child.resume_cmd, main.resume_cmd,
+        "resumes the root session"
+    );
+    let task = sessions
+        .iter()
+        .find(|s| s.session_id == CLINE_TASK)
+        .unwrap();
+    assert_eq!(task.title.as_deref(), Some("给发票导出加上 CSV 格式"));
+    assert_eq!(task.kind.as_deref(), Some("main"));
+    assert_eq!(task.cwd.as_deref(), Some("/Users/alice/work/invoices"));
+    assert_eq!(task.resume_cmd, None, "task folders cannot be resumed");
+    let moved = sessions
+        .iter()
+        .find(|s| s.session_id == CLINE_MOVED)
+        .unwrap();
+    assert!(moved.source_path.ends_with(".messages.json"), "{moved:?}");
+    assert_eq!(moved.title.as_deref(), Some("整理日志格式"));
+    assert_eq!(moved.message_count, Some(4));
+
+    // What the user typed, without wrappers, and feedback sent inside a tool result.
+    let hits = search(&env.index, "表头用中文");
+    assert!(
+        hits.iter()
+            .any(|h| h.session_id == CLINE_TASK && h.role == "user"),
+        "{hits:#?}"
+    );
+    let mut req = ReadRequest::new(CLINE_MAIN);
+    req.limit = 50;
+    let page = env.index.read(&req).unwrap();
+    assert_eq!(
+        page.records[0].text,
+        "明天要迁移支付库，先帮我看看迁移脚本有没有回退步骤"
+    );
+    let pasted = page.records.iter().find(|r| !r.images.is_empty()).unwrap();
+    assert_eq!(pasted.role, "user");
+    assert_eq!(pasted.images[0].media_type, "image/png");
+
+    // Cline rewrites the messages file whole; a shorter one with a new message is picked up.
+    let path = env.home.join(format!(
+        ".cline/data/sessions/{CLINE_MAIN}/{CLINE_MAIN}.messages.json"
+    ));
+    let mut file: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    let messages = file["messages"].as_array_mut().unwrap();
+    messages.truncate(2);
+    messages.push(serde_json::json!({"id": "msg_c9", "role": "user", "ts": 1772442300000i64,
+        "content": [{"type": "text", "text": "<user_input mode=\"act\">zebrafish 那张表也要迁移</user_input>"}]}));
+    std::fs::write(&path, serde_json::to_string_pretty(&file).unwrap()).unwrap();
+    let report = env.index.refresh(&Options::default()).unwrap().unwrap();
+    assert_eq!(report.files_parsed, 1, "{report:?}");
+    assert_eq!(search(&env.index, "zebrafish").len(), 1);
+    assert!(
+        search(&env.index, "连接池耗尽").is_empty(),
+        "the removed messages are gone"
+    );
+    let main = sessions_of(&env.index, "cline")
+        .into_iter()
+        .find(|s| s.session_id == CLINE_MAIN)
+        .unwrap();
+    assert_eq!(main.message_count, Some(3));
+
+    // A rename touches only the manifest. The subagent, whose directory comes from it, is
+    // read again too.
+    let manifest = path.with_file_name(format!("{CLINE_MAIN}.json"));
+    let renamed = std::fs::read_to_string(&manifest)
+        .unwrap()
+        .replace("支付库迁移前的检查", "支付库迁移演练");
+    std::fs::write(&manifest, renamed).unwrap();
+    let report = env.index.refresh(&Options::default()).unwrap().unwrap();
+    assert_eq!(report.files_parsed, 2, "{report:?}");
+    let main = sessions_of(&env.index, "cline")
+        .into_iter()
+        .find(|s| s.session_id == CLINE_MAIN)
+        .unwrap();
+    assert_eq!(main.title.as_deref(), Some("支付库迁移演练"));
+}
+
+const ROO_MAIN: &str = "3f2a9c1e-7b4d-4e8a-9c0f-1a2b3c4d5e01";
+const ROO_CHILD: &str = "7c1d2e3f-0a1b-4c2d-8e3f-1a2b3c4d5e02";
+
+#[test]
+fn roo_tasks_take_titles_and_directories_from_their_history_items() {
+    let env = env();
+    let sessions = sessions_of(&env.index, "roo");
+    assert_eq!(sessions.len(), 2, "{sessions:#?}");
+    let main = sessions.iter().find(|s| s.session_id == ROO_MAIN).unwrap();
+    assert_eq!(
+        main.title.as_deref(),
+        Some("订单服务要升级到 Node 22，帮我评估风险")
+    );
+    assert_eq!(main.kind.as_deref(), Some("main"));
+    assert_eq!(main.cwd.as_deref(), Some("/Users/alice/work/orders"));
+    assert_eq!(main.project, "orders");
+    assert_eq!(main.message_count, Some(3));
+    assert_eq!(main.last_ms, 1_772_546_700_000);
+    assert_eq!(main.resume_cmd, None, "Roo Code runs only in the editor");
+    let child = sessions.iter().find(|s| s.session_id == ROO_CHILD).unwrap();
+    assert_eq!(child.kind.as_deref(), Some("subagent"));
+    assert_eq!(child.title.as_deref(), Some("把 CI 的 Node 版本改成 22"));
+    // Subtasks are left out of the default list.
+    let all = env.index.sessions(&SessionsRequest::default()).unwrap();
+    assert!(all.iter().any(|s| s.session_id == ROO_MAIN));
+    assert!(!all.iter().any(|s| s.session_id == ROO_CHILD));
+
+    // Approval feedback inside a tool result is the user's.
+    let hits = search(&env.index, "先别合并");
+    assert_eq!(hits.len(), 1, "{hits:#?}");
+    assert_eq!(hits[0].role, "user");
+
+    // Roo rewrites the whole file (to a new inode); a shorter one is picked up.
+    let dir = env.home.join(format!(
+        "Library/Application Support/Code/User/globalStorage/rooveterinaryinc.roo-cline/tasks/{ROO_MAIN}"
+    ));
+    let path = dir.join("api_conversation_history.json");
+    let mut messages: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    let list = messages.as_array_mut().unwrap();
+    list.truncate(3);
+    list.push(
+        serde_json::json!({"role": "user", "ts": 1772546800000i64, "content": [
+        {"type": "text", "text": "<user_message>\nzebrafish 服务也一起升级\n</user_message>"}]}),
+    );
+    let tmp = dir.join("api_conversation_history.json.tmp");
+    std::fs::write(&tmp, serde_json::to_string(&messages).unwrap()).unwrap();
+    std::fs::rename(&tmp, &path).unwrap();
+    let report = env.index.refresh(&Options::default()).unwrap().unwrap();
+    assert_eq!(report.files_parsed, 1, "{report:?}");
+    assert_eq!(search(&env.index, "zebrafish").len(), 1);
+    assert!(search(&env.index, "先别合并").is_empty());
+
+    // The history item alone: a new title is picked up.
+    let item = std::fs::read_to_string(dir.join("history_item.json"))
+        .unwrap()
+        .replace("订单服务要升级到 Node 22，帮我评估风险", "Node 22 升级评估");
+    std::fs::write(dir.join("history_item.json"), item).unwrap();
+    let report = env.index.refresh(&Options::default()).unwrap().unwrap();
+    assert_eq!(report.files_parsed, 1, "{report:?}");
+    let main = sessions_of(&env.index, "roo")
+        .into_iter()
+        .find(|s| s.session_id == ROO_MAIN)
+        .unwrap();
+    assert_eq!(main.title.as_deref(), Some("Node 22 升级评估"));
+    assert_eq!(main.message_count, Some(3));
 }

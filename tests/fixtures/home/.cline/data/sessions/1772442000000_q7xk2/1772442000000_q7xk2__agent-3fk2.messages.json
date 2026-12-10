@@ -1,0 +1,36 @@
+{
+	"version": 1,
+	"updated_at": "2026-03-02T09:01:40.000Z",
+	"agent": "subagent",
+	"sessionId": "1772442000000_q7xk2__agent-3fk2",
+	"origin": {
+		"source": "cli",
+		"mode": "act",
+		"sessionId": "1772442000000_q7xk2__agent-3fk2",
+		"parentThreadId": "1772442000000_q7xk2"
+	},
+	"messages": [
+		{
+			"id": "msg_s1",
+			"role": "user",
+			"ts": 1772442011000,
+			"content": [
+				{
+					"type": "text",
+					"text": "检查 0007 的回退脚本能否在预发执行"
+				}
+			]
+		},
+		{
+			"id": "msg_s2",
+			"role": "assistant",
+			"ts": 1772442090000,
+			"content": [
+				{
+					"type": "text",
+					"text": "可以执行，回退脚本只删除新建的表。"
+				}
+			]
+		}
+	]
+}

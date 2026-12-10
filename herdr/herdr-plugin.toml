@@ -2,7 +2,7 @@ id = "sessift"
 name = "sessift"
 version = "0.1.1"
 min_herdr_version = "0.9.0"
-description = "Search and resume AI coding sessions (Claude Code, Codex, Pi, OpenCode, Grok) on this machine and others."
+description = "Search and resume AI coding sessions (Claude Code, Codex, Pi, OpenCode, Grok, Antigravity, Gemini CLI, Copilot CLI, Cursor CLI and more) on this machine and others."
 platforms = ["macos", "linux"]
 
 # Bind it in ~/.config/herdr/config.toml:

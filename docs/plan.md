@@ -540,3 +540,40 @@ memex 适配器（`src/backend/memex.rs` 和它的测试）已删除；配置里
 - 搜索质量（同一天、同一份数据，旧版二进制对照）：已知会话 MRR@10 0.857 → 0.865，第一名 54 → 55，前 10 命中 65/69 不变；主题查询前 10 里的子 agent 17 → 16；延迟无变化（p50 约 40ms）。
 - 全量建索引 3902 个文件、15.9GB、60.8 万条记录，14 秒。Claude 解析器版本升到 2，升级后第一次运行会把 Claude 的会话重新解析一遍。
 - 改了服务端（`record_chars`、`title`、`summary` 记录），发版时要同时 `remote install`。
+
+## 阶段 7：更多来源（2026-12-11）
+
+起因：Google 在 2026-06 让个人用户从 Gemini CLI 换到 Antigravity CLI，sessift 不认识它；顺带把常用的终端 agent 都补上。
+
+### 加了哪些
+
+| 来源 | 存储 | 解析方式 | 核对 |
+|---|---|---|---|
+| Antigravity CLI | 每步一行的 JSONL，元数据在每个会话的 SQLite（protobuf） | JSONL 增量 | 两台机器的真实会话 |
+| Gemini CLI | JSONL，但同一条消息改一次重写一遍，还有 `$rewindTo` 等改动记录 | 整个文件重放，只换掉从第一条变了的消息开始的记录 | 源码 |
+| Qwen Code | 和 Claude 很像的 JSONL | JSONL 增量 | 源码 |
+| GitHub Copilot CLI | 事件 JSONL，名字在 `workspace.yaml` | JSONL 增量 | 发布包 |
+| Cursor CLI | 每个会话一个 SQLite，内容寻址的 blob（protobuf 和 JSON） | 变了就整个会话重读 | 发布包 |
+| Factory Droid | Anthropic 格式的 JSONL | JSONL 增量 | 发布包 |
+| Kimi Code | 每个 agent 一个 `wire.jsonl`，会话信息在 `state.json` | JSONL 增量 | 源码 |
+| Goose | 一个 SQLite 放所有会话 | 和 OpenCode 一样按会话签名 | 源码 |
+| Crush | 每个项目一个 SQLite，项目列表在 `projects.json` | 同上 | 源码 |
+| Kilo Code | OpenCode 的分支，表一样 | 直接用 OpenCode 的解析器 | 源码 |
+| Cline | 每个会话一个整写的 JSON；旧版扩展是任务文件夹 | 文件变了就整个重读 | 源码 |
+| Roo Code | 和 Cline 旧版的任务文件夹一样 | 同上 | 源码 |
+
+- 两台机器上只有 Antigravity 有数据，其余的都是对照各工具的源码或发布包（版本写在 `docs/formats.md` 各节开头）实现，用虚构样本测试。用户报问题时再用真实会话核对。
+- 没加的：Amp（现在的版本会话只在服务器上）、Windsurf（会话文件加密）、VS Code 的 Copilot Chat 和 Cursor 编辑器（格式只有第三方的解析可参考，两台机器上也没有可核对的数据）、已归档的 Python 版 Kimi CLI。
+
+### 实现上的变化
+
+- 数据库来源（OpenCode、Kilo、Goose、Crush、Cursor）共用 `open_database`：WAL 模式的库没有 `-wal` 文件时说明没人在写，按 immutable 打开，不在别的工具的目录里留下 `-wal`、`-shm`。判断变化时都把 `-wal` 的大小和修改时间算进去。
+- 标题在对话记录之外的（Antigravity 的 `conversation_summaries.db`、Copilot 的 `workspace.yaml`、Kimi 的 `state.json`、Cursor 的 `meta.json`、Cline 的清单、Roo 的 `history_item.json`）：旁边的文件变了也重新看这个会话；Antigravity 和 Codex 一样走 `names` 表。
+- 各 agent 告诉子进程当前会话的环境变量加进了自动排除：`ANTIGRAVITY_CONVERSATION_ID`、`COPILOT_AGENT_SESSION_ID`、`FACTORY_SESSION_ID`、`QWEN_CODE_SESSION_ID`、`CURSOR_CONVERSATION_ID`、`KIMI_CODE_SESSION_ID`，Goose 的 `AGENT_SESSION_ID` 只在 `AGENT=goose` 时用（`goose term` 会把它设进用户自己的 shell）。Gemini CLI、Crush、Cline、Roo 不给子进程会话 ID。
+- 没有命令行恢复的（Roo、Cline 旧版任务、Cursor 从编辑器开的会话）恢复命令为空，界面退回到 `sessift read`。
+- 已有来源的解析器版本都没变，升级后不会重新解析。服务端要更新才能查到远端机器上的新来源。
+
+### 结果
+
+- 本机全量建索引（真实数据，临时 `SESSIFT_HOME`）：3702 个文件、19.0GB、61.7 万条记录，15.9 秒，Antigravity 32 个会话。没有变化时的搜索 30～40ms，和原来一样。
+- Antigravity：本机 32 个会话、mm 10 个，标题、工作目录、子 agent 的任务和恢复命令都对。核对时发现有的子 agent 第 0 步是空的系统消息、任务在第 1 步，解析器版本因此升到 2。
