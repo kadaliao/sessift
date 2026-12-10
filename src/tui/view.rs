@@ -1297,6 +1297,7 @@ mod tests {
             text: format!("message {i}"),
             total_chars: 9,
             truncated: false,
+            images: Vec::new(),
         }
     }
 

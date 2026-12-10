@@ -10,7 +10,7 @@ use std::path::PathBuf;
 use anyhow::{Result, bail};
 
 use crate::config::{BackendConfig, BackendKind};
-use crate::model::BackendInfo;
+use crate::model::{BackendInfo, IMAGE_BASE64_MAX};
 use crate::proto::{CallError, ErrorCode, Op, Reply};
 use crate::text;
 
@@ -148,6 +148,21 @@ impl Backend {
                 page.next_offset = page.total.filter(|total| end < *total).map(|_| end);
                 Ok(Reply::Page(page))
             }
+            Op::Image(req) => {
+                req.validate().map_err(bad)?;
+                let image = match self {
+                    Backend::Fixture(b) => b.image(req).await,
+                    Backend::Native(b) => b.image(req).await,
+                }
+                .map_err(failed)?;
+                if image.data.len() > IMAGE_BASE64_MAX {
+                    return Err(CallError::new(
+                        ErrorCode::BadRequest,
+                        format!("image is too large to send ({} bytes)", image.data.len()),
+                    ));
+                }
+                Ok(Reply::Image(image))
+            }
             Op::Ping | Op::Info | Op::BrokerStatus => Err(CallError::new(
                 ErrorCode::Internal,
                 format!("{} is not a backend operation", op.name()),
@@ -171,6 +186,7 @@ mod tests {
             text: "字".repeat(400),
             total_chars: 400,
             truncated: false,
+            images: Vec::new(),
         };
         let session = SessionSummary {
             source: "claude".into(),
@@ -188,6 +204,7 @@ mod tests {
         let data = fixture::FixtureData {
             sessions: vec![session],
             records: [("s".to_string(), (0..6).map(record).collect())].into(),
+            images: Default::default(),
         };
         let backend = Backend::Fixture(fixture::FixtureBackend::from_data(
             data,

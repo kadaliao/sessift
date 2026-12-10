@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::{Item, JsonlFormat, Meta, Role, str_at, text_blocks, time_ms};
+use super::{ImageRef, Item, JsonlFormat, Meta, Role, str_at, text_blocks, time_ms};
 
 pub struct Pi;
 
@@ -195,7 +195,11 @@ fn message(m: &Value, ts: Option<i64>, state: &State, meta: &mut Meta, out: &mut
                     meta.set_title(&title);
                 }
             }
-            out.push(Item::new(Role::User, text).at(ts));
+            out.push(
+                Item::new(Role::User, text)
+                    .at(ts)
+                    .images(images(m.get("content"))),
+            );
         }
         "assistant" => {
             let blocks = m.get("content").and_then(Value::as_array);
@@ -226,7 +230,12 @@ fn message(m: &Value, ts: Option<i64>, state: &State, meta: &mut Meta, out: &mut
                 .get("toolName")
                 .and_then(Value::as_str)
                 .map(str::to_string);
-            out.push(Item::new(Role::ToolResult, text).tool(name).at(ts));
+            out.push(
+                Item::new(Role::ToolResult, text)
+                    .tool(name)
+                    .at(ts)
+                    .images(images(m.get("content"))),
+            );
         }
         "bashExecution" => {
             let command = str_at(m, &["command"]).unwrap_or_default();
@@ -244,6 +253,24 @@ fn message(m: &Value, ts: Option<i64>, state: &State, meta: &mut Meta, out: &mut
         }
         _ => {}
     }
+}
+
+/// Image blocks (`{"type":"image","data":…,"mimeType":…}`) of a message's content.
+fn images(content: Option<&Value>) -> Vec<ImageRef> {
+    let Some(Value::Array(blocks)) = content else {
+        return Vec::new();
+    };
+    blocks
+        .iter()
+        .enumerate()
+        .filter(|(_, b)| b.get("type").and_then(Value::as_str) == Some("image"))
+        .map(|(i, b)| {
+            ImageRef::new(
+                format!("/message/content/{i}/data"),
+                b.get("mimeType").and_then(Value::as_str),
+            )
+        })
+        .collect()
 }
 
 /// Tool arguments as compact JSON (keys in their original order).

@@ -403,6 +403,7 @@ mod tests {
             text: text.into(),
             total_chars: text.chars().count() as u64,
             truncated: false,
+            images: Vec::new(),
         };
         let opts = RecordOpts {
             compact: true,

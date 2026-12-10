@@ -11,8 +11,8 @@ use anyhow::{Context, Result, bail};
 use serde::Deserialize;
 
 use crate::model::{
-    BackendInfo, ContextRequest, Filters, Page, ReadRequest, RecordView, SearchHit, SearchRequest,
-    SessionSummary, SessionsRequest,
+    BackendInfo, ContextRequest, Filters, ImageData, ImageRequest, Page, ReadRequest, RecordView,
+    SearchHit, SearchRequest, SessionSummary, SessionsRequest,
 };
 use crate::text;
 
@@ -23,6 +23,9 @@ pub struct FixtureData {
     /// Records keyed by session id, in order.
     #[serde(default)]
     pub records: HashMap<String, Vec<RecordView>>,
+    /// Images keyed by record id, in the order of the record's `images`.
+    #[serde(default)]
+    pub images: HashMap<String, Vec<ImageData>>,
 }
 
 pub struct FixtureBackend {
@@ -162,6 +165,16 @@ impl FixtureBackend {
             }
         }
         bail!("record {} not found", req.record_id)
+    }
+
+    pub async fn image(&self, req: &ImageRequest) -> Result<ImageData> {
+        self.pause().await;
+        self.data
+            .images
+            .get(&req.record_id)
+            .and_then(|images| images.get(req.index as usize))
+            .cloned()
+            .with_context(|| format!("record {} has no image {}", req.record_id, req.index))
     }
 
     pub async fn read(&self, req: &ReadRequest) -> Result<Page> {

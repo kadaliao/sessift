@@ -15,8 +15,8 @@ use super::source::{self, Kind, Role, Roots};
 use super::store::{RecordRow, SessionRow, Store};
 use super::{IndexPaths, tokenizer};
 use crate::model::{
-    BackendInfo, ContextRequest, Page, ReadRequest, RecordView, SearchHit, SearchRequest,
-    SessionSummary, SessionsRequest,
+    BackendInfo, ContextRequest, ImageData, ImageInfo, ImageRequest, Page, ReadRequest, RecordView,
+    SearchHit, SearchRequest, SessionSummary, SessionsRequest,
 };
 use crate::text;
 
@@ -392,6 +392,35 @@ impl NativeIndex {
     }
 }
 
+impl NativeIndex {
+    pub fn image(&self, req: &ImageRequest) -> Result<ImageData> {
+        let guard = self.prepare()?;
+        let open = guard.as_ref().expect("prepared");
+        let missing = || anyhow!("record {} not found", req.record_id);
+        let (sess, pos, part) = parse_record_id(&req.record_id).ok_or_else(missing)?;
+        let session = open
+            .store
+            .session(sess)?
+            .filter(|s| {
+                req.session_id
+                    .as_ref()
+                    .is_none_or(|sid| *sid == s.session_id)
+            })
+            .ok_or_else(missing)?;
+        let row = open.store.record_at(sess, pos, part)?.ok_or_else(missing)?;
+        let kind = Kind::parse(&session.source)
+            .with_context(|| format!("unknown source {}", session.source))?;
+        let (media_type, data) = source::read_image(
+            kind,
+            std::path::Path::new(&session.path),
+            (row.pos, row.len, row.part),
+            req.index as usize,
+        )?
+        .ok_or_else(|| anyhow!("record {} has no image {}", req.record_id, req.index))?;
+        Ok(ImageData { media_type, data })
+    }
+}
+
 /// The best `limit` sessions for a search, each as its best record. A session matches when
 /// one record holds every term or, scored lower, when the terms are spread over its records.
 fn rank_sessions(open: &Open, spec: &SearchSpec, rank: &Rank, limit: usize) -> Result<Vec<Hit>> {
@@ -467,7 +496,7 @@ fn views(session: &SessionRow, rows: &[RecordRow], max_chars: usize) -> Result<V
     let kind = Kind::parse(&session.source)
         .with_context(|| format!("unknown source {}", session.source))?;
     let spans: Vec<_> = rows.iter().map(|r| (r.pos, r.len, r.part)).collect();
-    let texts = source::read_texts(
+    let items = source::read_items(
         kind,
         std::path::Path::new(&session.path),
         &session.session_id,
@@ -476,12 +505,23 @@ fn views(session: &SessionRow, rows: &[RecordRow], max_chars: usize) -> Result<V
     .unwrap_or_else(|_| vec![None; spans.len()]);
     Ok(rows
         .iter()
-        .zip(texts)
-        .map(|(row, text)| {
-            let (text, cut) = match text {
-                Some(text) => text::truncate_chars(&text, max_chars),
+        .zip(items)
+        .map(|(row, item)| {
+            let (text, cut, images) = match item {
+                Some(item) => {
+                    let (text, cut) = text::truncate_chars(&item.text, max_chars);
+                    let images = item
+                        .images
+                        .into_iter()
+                        .map(|image| ImageInfo {
+                            media_type: image.media_type,
+                            bytes: image.bytes,
+                        })
+                        .collect();
+                    (text, cut, images)
+                }
                 // The transcript changed or disappeared since it was indexed.
-                None => (String::new(), row.chars > 0),
+                None => (String::new(), row.chars > 0, Vec::new()),
             };
             RecordView {
                 record_id: record_id(session.id, row),
@@ -491,6 +531,7 @@ fn views(session: &SessionRow, rows: &[RecordRow], max_chars: usize) -> Result<V
                 text,
                 total_chars: row.chars,
                 truncated: cut,
+                images,
             }
         })
         .collect())

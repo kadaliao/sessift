@@ -277,6 +277,7 @@ mod tests {
             text: text.into(),
             total_chars: char_len(text) as u64,
             truncated: false,
+            images: Vec::new(),
         }
     }
 
@@ -337,6 +338,7 @@ mod tests {
             text: text.into(),
             total_chars: char_len(text) as u64,
             truncated: false,
+            images: Vec::new(),
         };
         let mut page = vec![record("abcd"), record("efgh"), record("ijkl")];
         assert_eq!(fit_page(&mut page, 6), 2);
@@ -390,6 +392,7 @@ mod tests {
             text: text.into(),
             total_chars: text.chars().count() as u64,
             truncated: false,
+            images: Vec::new(),
         };
         let mut page = vec![record("一二三"), record("四五六七"), record("八")];
         apply_page_budget(&mut page, 5);

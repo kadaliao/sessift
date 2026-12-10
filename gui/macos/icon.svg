@@ -1,0 +1,34 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#4F8EFF"/>
+      <stop offset="1" stop-color="#2540D0"/>
+    </linearGradient>
+    <linearGradient id="bubble" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#FFFFFF"/>
+      <stop offset="1" stop-color="#E4ECFF"/>
+    </linearGradient>
+    <filter id="tile" x="-10%" y="-10%" width="120%" height="125%">
+      <feDropShadow dx="0" dy="10" stdDeviation="12" flood-color="#000" flood-opacity="0.25"/>
+    </filter>
+    <filter id="lift" x="-20%" y="-20%" width="140%" height="150%">
+      <feDropShadow dx="0" dy="10" stdDeviation="14" flood-color="#0A1A66" flood-opacity="0.35"/>
+    </filter>
+  </defs>
+  <!-- The tile: Apple's 824 px rounded square on a 1024 px canvas. -->
+  <rect x="100" y="100" width="824" height="824" rx="185" fill="url(#bg)" filter="url(#tile)"/>
+  <!-- An earlier session behind. -->
+  <rect x="330" y="232" width="440" height="270" rx="64" fill="#FFFFFF" opacity="0.32"/>
+  <!-- The session in front, with its tail. -->
+  <path filter="url(#lift)" fill="url(#bubble)"
+        d="M 266 318 H 646 A 72 72 0 0 1 718 390 V 586 A 72 72 0 0 1 646 658 H 410
+           L 318 734 V 658 H 266 A 72 72 0 0 1 194 586 V 390 A 72 72 0 0 1 266 318 Z"/>
+  <rect x="262" y="400" width="330" height="36" rx="18" fill="#2540D0" opacity="0.85"/>
+  <rect x="262" y="468" width="250" height="36" rx="18" fill="#2540D0" opacity="0.55"/>
+  <rect x="262" y="536" width="180" height="36" rx="18" fill="#2540D0" opacity="0.35"/>
+  <!-- Search. -->
+  <g filter="url(#lift)">
+    <line x1="748" y1="728" x2="808" y2="788" stroke="#FFFFFF" stroke-width="58" stroke-linecap="round"/>
+    <circle cx="652" cy="632" r="108" fill="#3C6BFF" fill-opacity="0.55" stroke="#FFFFFF" stroke-width="44"/>
+  </g>
+</svg>

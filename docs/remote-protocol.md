@@ -153,6 +153,13 @@ offset 超过末尾的 `read` 不返回记录，但 `total` 照常给出，可�
 
 `next_offset` 为 `null` 表示已到末尾。
 
+记录里带图片时（贴进对话的图、截图工具的输出），`images` 列出每张图的类型和解码后的大约字节数，图本身不随页返回，要看时用 `image` 单独取；没有图的记录省略这个字段。旧版服务端不返回 `images`。
+
+```json
+{"record_id":"rid1_…","role":"tool_result","tool_name":"mcp__browser__screenshot","text":"已截图",
+ "images":[{"media_type":"image/png","bytes":182344}]}
+```
+
 ### `context`
 
 某条记录前后的上下文，用来在预览里直接显示搜索命中的位置。
@@ -164,6 +171,19 @@ offset 超过末尾的 `read` 不返回记录，但 `total` 照常给出，可�
 回复是一个 `page`，记录按时间顺序排列。字符预算先给命中的那条，再给用户和助手的记录、最后给工具记录，同一类里离命中近的先给；两端一个字也没分到的记录不返回。`offset` 是这批记录在会话中的起始位置，和 `read` 一样跨文件计数（Codex 拆成多个文件的会话），`next_offset` 指向这批之后的记录，可以接着用 `read` 读。0.2.0 及更早的服务端 `next_offset` 恒为 `null`，客户端按 `offset` 加记录数补上。
 
 旧版服务端会回 `unsupported`，客户端此时退回用 `read` 显示会话开头。
+
+### `image`
+
+取某条记录里的一张图。
+
+参数：`record_id`（必填）、`session_id`（可选，核对方式同 `context`）、`index`（第几张图，从 0 开始，对应记录 `images` 里的位置，默认 0）。
+
+```json
+{"kind":"image","record_id":"rid1_…","session_id":"a1b2…","index":0}
+  →  {"kind":"image","media_type":"image/png","data":"iVBORw0KGgo…"}
+```
+
+`data` 是 base64，原样取自会话记录，服务端不解码也不缩放。超过 24 MiB 的图回 `bad_request`。记录里没有这张图时回 `backend`。0.4.0 及更早的服务端回 `unsupported`，客户端提示更新远端服务。
 
 ## broker 消息（Unix socket，本机）
 

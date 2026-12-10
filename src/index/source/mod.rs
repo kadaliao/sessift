@@ -76,6 +76,29 @@ pub struct Item {
     pub tool: Option<String>,
     pub text: String,
     pub ts_ms: Option<i64>,
+    /// Images that belong to the record. Only reading uses them; the index keeps none.
+    pub images: Vec<ImageRef>,
+}
+
+/// Where an image sits in the line a record comes from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ImageRef {
+    /// JSON pointer, from the line's root, to a string: base64 data or a base64 `data:` URL.
+    pub at: String,
+    /// `image/png` and so on; empty when the transcript does not say.
+    pub media_type: String,
+    /// Decoded size, filled in when a record is read back ([`items_of_line`]).
+    pub bytes: u64,
+}
+
+impl ImageRef {
+    pub fn new(at: impl Into<String>, media_type: Option<&str>) -> Self {
+        Self {
+            at: at.into(),
+            media_type: media_type.unwrap_or_default().to_string(),
+            bytes: 0,
+        }
+    }
 }
 
 impl Item {
@@ -85,7 +108,13 @@ impl Item {
             tool: None,
             text: text.into(),
             ts_ms: None,
+            images: Vec::new(),
         }
+    }
+
+    pub fn images(mut self, images: Vec<ImageRef>) -> Self {
+        self.images = images;
+        self
     }
 
     pub fn tool(mut self, name: Option<String>) -> Self {
@@ -304,9 +333,60 @@ pub fn items_of_line<F: JsonlFormat>(fmt: &F, bytes: &[u8]) -> Vec<Item> {
     let Ok(v) = serde_json::from_slice::<Value>(bytes) else {
         return Vec::new();
     };
+    items_in(fmt, &v)
+}
+
+/// The records of one parsed line, with their images checked and measured: an image whose
+/// data is missing or not base64 is dropped.
+fn items_in<F: JsonlFormat>(fmt: &F, v: &Value) -> Vec<Item> {
     let mut out = Vec::new();
-    fmt.line(&v, &mut F::State::default(), &mut Meta::default(), &mut out);
+    fmt.line(v, &mut F::State::default(), &mut Meta::default(), &mut out);
+    for item in &mut out {
+        item.images
+            .retain_mut(|image| match image_payload(v, image) {
+                Some((media_type, data)) => {
+                    image.media_type = media_type;
+                    image.bytes = data.len() as u64 / 4 * 3;
+                    true
+                }
+                None => false,
+            });
+    }
     out
+}
+
+/// An image's media type and base64 data, from the string its pointer names.
+pub fn image_payload<'a>(v: &'a Value, image: &ImageRef) -> Option<(String, &'a str)> {
+    let s = v.pointer(&image.at)?.as_str()?;
+    let (media_type, data) = match s.strip_prefix("data:") {
+        Some(rest) => {
+            let (head, data) = rest.split_once(',')?;
+            (head.strip_suffix(";base64")?.to_string(), data)
+        }
+        None => (image.media_type.clone(), s),
+    };
+    if data.is_empty() {
+        return None;
+    }
+    let media_type = if media_type.is_empty() {
+        sniff_image(data)?.to_string()
+    } else {
+        media_type
+    };
+    Some((media_type, data))
+}
+
+/// The image format from the first base64 characters, which encode its magic bytes.
+fn sniff_image(base64: &str) -> Option<&'static str> {
+    [
+        ("iVBORw0KGgo", "image/png"),
+        ("/9j/", "image/jpeg"),
+        ("R0lGOD", "image/gif"),
+        ("UklGR", "image/webp"),
+    ]
+    .into_iter()
+    .find(|(magic, _)| base64.starts_with(magic))
+    .map(|(_, media_type)| media_type)
 }
 
 // ----- registry -----
@@ -513,6 +593,17 @@ pub fn items_of(kind: Kind, line: &[u8]) -> Vec<Item> {
     }
 }
 
+/// The records one parsed line yields (JSONL sources), with their images.
+fn items_of_value(kind: Kind, v: &Value) -> Vec<Item> {
+    match kind {
+        Kind::Claude => items_in(&claude::Claude, v),
+        Kind::Codex => items_in(&codex::Codex, v),
+        Kind::Pi => items_in(&pi::Pi, v),
+        Kind::Grok => items_in(&grok::Grok, v),
+        Kind::OpenCode => Vec::new(),
+    }
+}
+
 /// Texts of stored records, read back from their transcript. One entry per
 /// `(pos, len, part)`; `None` when the transcript no longer has it.
 pub fn read_texts(
@@ -521,8 +612,47 @@ pub fn read_texts(
     session_id: &str,
     spans: &[(u64, u32, u16)],
 ) -> Result<Vec<Option<String>>> {
+    Ok(read_items(kind, path, session_id, spans)?
+        .into_iter()
+        .map(|item| item.map(|item| item.text))
+        .collect())
+}
+
+/// One image of a stored record: its media type and base64 data. `None` when the record or
+/// the image is no longer there.
+pub fn read_image(
+    kind: Kind,
+    path: &Path,
+    (pos, len, part): (u64, u32, u16),
+    index: usize,
+) -> Result<Option<(String, String)>> {
     if kind == Kind::OpenCode {
-        return opencode::read_texts(path, session_id, spans);
+        return Ok(None);
+    }
+    let Some(line) = reader::read_spans(path, &[(pos, len)])?.pop().flatten() else {
+        return Ok(None);
+    };
+    let Ok(v) = serde_json::from_slice::<Value>(&line) else {
+        return Ok(None);
+    };
+    let items = items_of_value(kind, &v);
+    Ok(items
+        .get(part as usize)
+        .and_then(|item| item.images.get(index))
+        .and_then(|image| image_payload(&v, image))
+        .map(|(media_type, data)| (media_type, data.to_string())))
+}
+
+/// Stored records read back from their transcript, images included. One entry per
+/// `(pos, len, part)`; `None` when the transcript no longer has it.
+pub fn read_items(
+    kind: Kind,
+    path: &Path,
+    session_id: &str,
+    spans: &[(u64, u32, u16)],
+) -> Result<Vec<Option<Item>>> {
+    if kind == Kind::OpenCode {
+        return opencode::read_items(path, session_id, spans);
     }
     let lines = reader::read_spans(
         path,
@@ -540,7 +670,7 @@ pub fn read_texts(
             let items = parsed
                 .entry(pos)
                 .or_insert_with(|| line.map(|l| items_of(kind, &l)).unwrap_or_default());
-            items.get(part as usize).map(|item| item.text.clone())
+            items.get(part as usize).cloned()
         })
         .collect())
 }

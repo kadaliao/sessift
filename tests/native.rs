@@ -661,3 +661,63 @@ fn claude_recaps_are_summary_records() {
     assert_eq!(hits[0].role, "summary");
     assert_eq!(hits[0].title.as_deref(), Some("订单接口 502 排查"));
 }
+
+#[test]
+fn images_are_listed_with_their_records_and_read_back() {
+    use sessift::model::ImageRequest;
+    const PNG_1X1: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+    let env = env();
+    env.index.refresh(&Options::default()).unwrap();
+    // A pasted screenshot (Claude), a tool result's image (Pi), a data URL (Grok).
+    for (source, role) in [
+        ("claude", "user"),
+        ("pi", "tool_result"),
+        ("grok", "tool_result"),
+    ] {
+        let mut found = None;
+        for session in sessions_of(&env.index, source) {
+            let mut req = ReadRequest::new(&session.session_id);
+            req.limit = 500;
+            let page = env.index.read(&req).unwrap();
+            if let Some(record) = page.records.into_iter().find(|r| !r.images.is_empty()) {
+                found = Some((session.session_id, record));
+                break;
+            }
+        }
+        let (session_id, record) = found.unwrap_or_else(|| panic!("{source}: no image"));
+        assert_eq!(record.role, role, "{source}");
+        assert_eq!(record.images.len(), 1, "{source}");
+        assert_eq!(record.images[0].media_type, "image/png", "{source}");
+        assert!(record.images[0].bytes > 0, "{source}");
+        assert!(
+            !record.text.contains(PNG_1X1),
+            "{source}: data stays out of the text"
+        );
+        let image = env
+            .index
+            .image(&ImageRequest {
+                record_id: record.record_id.clone(),
+                session_id: Some(session_id.clone()),
+                index: 0,
+            })
+            .unwrap();
+        if source != "pi" {
+            assert_eq!(image.data, PNG_1X1, "{source}");
+        }
+        assert!(image.data.starts_with("iVBORw0KGgo"), "{source}");
+        assert_eq!(image.media_type, "image/png");
+        // A second image that is not there, and a record of another session.
+        let missing = ImageRequest {
+            record_id: record.record_id.clone(),
+            session_id: Some(session_id),
+            index: 1,
+        };
+        assert!(env.index.image(&missing).is_err(), "{source}");
+        let elsewhere = ImageRequest {
+            session_id: Some("another-session".into()),
+            index: 0,
+            ..missing
+        };
+        assert!(env.index.image(&elsewhere).is_err(), "{source}");
+    }
+}

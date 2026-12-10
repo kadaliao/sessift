@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::{Item, JsonlFormat, Meta, Role, time_ms};
+use super::{ImageRef, Item, JsonlFormat, Meta, Role, time_ms};
 
 pub struct Codex;
 
@@ -302,7 +302,8 @@ fn response_item(p: &Value, state: &mut State) -> Option<Item> {
     let call_id = p.get("call_id").and_then(Value::as_str);
     let item = match p.get("type").and_then(Value::as_str)? {
         "message" => match p.get("role").and_then(Value::as_str)? {
-            "user" => Item::new(Role::User, user_text(p)?),
+            "user" => Item::new(Role::User, user_text(p)?)
+                .images(url_images(p.get("content"), "/payload/content")),
             "assistant" => {
                 let text = without_citations(joined_text(p.get("content"))?);
                 if text.is_empty() {
@@ -359,11 +360,19 @@ fn response_item(p: &Value, state: &mut State) -> Option<Item> {
                 .get("revised_prompt")
                 .and_then(Value::as_str)
                 .unwrap_or_default();
-            Item::new(Role::ToolUse, prompt).tool(Some("image_generation".into()))
+            let image = p
+                .get("result")
+                .and_then(Value::as_str)
+                .is_some_and(|r| !r.is_empty())
+                .then(|| ImageRef::new("/payload/result", Some("image/png")));
+            Item::new(Role::ToolUse, prompt)
+                .tool(Some("image_generation".into()))
+                .images(image.into_iter().collect())
         }
         "function_call_output" | "custom_tool_call_output" => {
             Item::new(Role::ToolResult, render_output(p.get("output")))
                 .tool(call_name(state, call_id))
+                .images(url_images(p.get("output"), "/payload/output"))
         }
         "tool_search_output" => {
             let names: Vec<&str> = p
@@ -384,6 +393,25 @@ fn response_item(p: &Value, state: &mut State) -> Option<Item> {
         _ => return None,
     };
     (!item.text.trim().is_empty()).then_some(item)
+}
+
+/// Image parts (`input_image` with an `image_url`) of a content or output array at the JSON
+/// pointer `at`. Only `data:` URLs turn out readable.
+fn url_images(parts: Option<&Value>, at: &str) -> Vec<ImageRef> {
+    let Some(Value::Array(parts)) = parts else {
+        return Vec::new();
+    };
+    parts
+        .iter()
+        .enumerate()
+        .filter(|(_, part)| {
+            matches!(
+                part.get("type").and_then(Value::as_str),
+                Some("input_image" | "image")
+            ) && part.get("image_url").is_some_and(Value::is_string)
+        })
+        .map(|(i, _)| ImageRef::new(format!("{at}/{i}/image_url"), None))
+        .collect()
 }
 
 fn tool_name(p: &Value) -> String {

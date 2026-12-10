@@ -293,3 +293,45 @@ async fn a_server_that_dies_fails_pending_requests_fast() {
     assert!(elapsed < Duration::from_secs(3), "{elapsed:?}");
     assert!(conn.is_closed());
 }
+
+#[tokio::test]
+async fn image_requests_return_the_record_images() {
+    let mut data = data(2, "a screenshot");
+    data.images.insert(
+        "r1".into(),
+        vec![sessift::model::ImageData {
+            media_type: "image/png".into(),
+            data: "iVBORw0KGgo=".into(),
+        }],
+    );
+    let mut client = start(
+        Backend::Fixture(FixtureBackend::from_data(data, Duration::ZERO)),
+        4,
+    );
+    handshake(&mut client).await;
+    let image = |id: u64, record: &str, index: u32| ClientMsg::Req {
+        id,
+        op: Op::Image(sessift::model::ImageRequest {
+            record_id: record.into(),
+            session_id: Some("s1".into()),
+            index,
+        }),
+    };
+    send(&mut client, &image(1, "r1", 0)).await;
+    match recv(&mut client).await {
+        ServerMsg::Ok {
+            id: 1,
+            reply: Reply::Image(image),
+            ..
+        } => {
+            assert_eq!(image.media_type, "image/png");
+            assert_eq!(image.data, "iVBORw0KGgo=");
+        }
+        other => panic!("unexpected {other:?}"),
+    }
+    send(&mut client, &image(2, "r0", 0)).await;
+    match recv(&mut client).await {
+        ServerMsg::Err { id: 2, code, .. } => assert_eq!(code, ErrorCode::Backend),
+        other => panic!("unexpected {other:?}"),
+    }
+}

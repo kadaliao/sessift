@@ -11,8 +11,8 @@ use crate::index::IndexPaths;
 use crate::index::query::{Background, NativeIndex};
 use crate::index::source::Roots;
 use crate::model::{
-    BackendInfo, ContextRequest, Page, ReadRequest, SearchHit, SearchRequest, SessionSummary,
-    SessionsRequest,
+    BackendInfo, ContextRequest, ImageData, ImageRequest, Page, ReadRequest, SearchHit,
+    SearchRequest, SessionSummary, SessionsRequest,
 };
 
 /// How stale the index may get before a query brings it up to date.
@@ -93,5 +93,10 @@ impl NativeBackend {
     pub async fn context(&self, req: &ContextRequest) -> Result<Page> {
         let req = req.clone();
         self.run(move |index| index.context(&req)).await
+    }
+
+    pub async fn image(&self, req: &ImageRequest) -> Result<ImageData> {
+        let req = req.clone();
+        self.run(move |index| index.image(&req)).await
     }
 }

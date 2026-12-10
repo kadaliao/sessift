@@ -18,6 +18,8 @@ sessift init                        # 生成配置 ~/.sessift/config.toml
 sessift                             # 打开交互界面
 ```
 
+要[桌面窗口](#桌面窗口)的话改用 `brew install --cask kadaliao/tap/sessift-gui`，命令行会一起装上。
+
 第一次要用全名 `kadaliao/tap/sessift`，Homebrew 会自动加上并信任这个 tap。其他平台用 `cargo install --git https://github.com/kadaliao/sessift --locked`，或者从 [Releases](https://github.com/kadaliao/sessift/releases) 下载。第一次运行会先建索引，会话多时要几秒到十几秒。
 
 ## 交互界面
@@ -70,6 +72,26 @@ description = "搜索并恢复 agent 会话"
 ```
 
 按 Enter 时：会话已经在某个 pane 里开着，就跳过去；浮层下面是空闲的 shell，就在那里恢复；否则在当前 workspace 新开一个 tab。
+
+### 桌面窗口
+
+![桌面窗口：左边是会话列表，右边是对话，连续的工具调用折叠成一行，截图直接显示](docs/images/gui.png)
+
+想坐下来从头读一个长会话时，用桌面窗口 `sessift-gui` 更顺手。界面照 macOS 自带应用的样子做：系统字体、侧栏半透明、跟随系统的深色模式。
+
+- 连续的工具调用折叠成一行（"15 次工具调用 Read ×8 · Bash ×6"，出错的标红），点开逐条看，每条调用和输出也是一行，再点开才是全文；长输出先显示 400 行。
+- 图片直接显示：贴进对话的图、截图工具的输出，折叠时缩略图也留在原处，点击放大，"用预览打开"交给系统的看图程序。远端机器上的图片按需取回。
+- 助手的回复按 Markdown 排版；"只看对话"隐藏全部工具调用；⌘F 在会话里查找，⌘K 搜索全部会话；PageUp/PageDown、空格、Home/End 翻页。
+
+```sh
+brew install --cask kadaliao/tap/sessift-gui   # 装到「应用程序」里的 Sessift，连同命令行
+```
+
+也可以从 [Releases](https://github.com/kadaliao/sessift/releases) 下载 `Sessift-<版本>.dmg`，拖进「应用程序」。
+
+用的是和命令行同一份配置和索引，远端机器照样能看。App 和命令行要同一个版本，不然两边会把对方的索引重建一遍；用 Homebrew 装的，`brew upgrade` 会把两个一起升级。看远端机器上的图片，那台机器的 sessift 也要更新到同一版本（`sessift remote install <机器>`），旧版本只显示图片的个数。
+
+自己编译：`cargo build --release -p sessift-gui`，然后运行 `target/release/sessift-gui`。
 
 ## 多台机器
 
@@ -175,8 +197,11 @@ MacBook 加一台 Mac mini，链路往返约 25ms，20 次取中位数：
 ## 开发
 
 ```sh
-cargo fmt --check && cargo clippy --all-targets && cargo test
+cargo fmt --check && cargo clippy --workspace --all-targets && cargo test --workspace
 scripts/screenshots/run.sh      # 重新生成 README 里的 GIF（虚构数据）
+NOTARY_PROFILE=<配置名> scripts/release.sh   # 发版用的命令行压缩包和签名公证过的 App
 ```
+
+桌面窗口的代码在 [gui/](gui/)，开发时的截图和性能测量见 [gui/README.md](gui/README.md)。
 
 设计和路线图见 [docs/plan.md](docs/plan.md)，远程协议见 [docs/remote-protocol.md](docs/remote-protocol.md)，各来源的格式见 [docs/formats.md](docs/formats.md)。

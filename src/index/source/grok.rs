@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::{Item, JsonlFormat, Meta, Role, str_at, text_blocks, time_ms};
+use super::{ImageRef, Item, JsonlFormat, Meta, Role, str_at, text_blocks, time_ms};
 
 pub struct Grok;
 
@@ -411,6 +411,20 @@ fn assistant(v: &Value, state: &mut State, out: &mut Vec<Item>) {
     }
 }
 
+/// Where each of a tool result's images keeps its data URL: the entry itself, or its `url`.
+fn image_refs(v: &Value) -> Vec<ImageRef> {
+    v.get("images")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .enumerate()
+        .map(|(i, image)| match image {
+            Value::String(_) => ImageRef::new(format!("/images/{i}"), None),
+            _ => ImageRef::new(format!("/images/{i}/url"), None),
+        })
+        .collect()
+}
+
 fn tool_result(v: &Value, state: &State, out: &mut Vec<Item>) {
     let name = v
         .get("tool_call_id")
@@ -433,7 +447,8 @@ fn tool_result(v: &Value, state: &State, out: &mut Vec<Item>) {
         out.push(
             Item::new(Role::ToolResult, text)
                 .tool(name)
-                .at(state.turn_ms),
+                .at(state.turn_ms)
+                .images(image_refs(v)),
         );
     }
 }

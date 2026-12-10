@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::{Item, JsonlFormat, Meta, Role, time_ms};
+use super::{ImageRef, Item, JsonlFormat, Meta, Role, time_ms};
 
 pub struct Claude;
 
@@ -349,7 +349,8 @@ fn user(v: &Value, state: &mut State, out: &mut Vec<Item>) {
     let has_result = blocks
         .iter()
         .any(|b| b.get("type").and_then(Value::as_str) == Some("tool_result"));
-    for block in &blocks {
+    let first = out.len();
+    for (i, block) in blocks.iter().enumerate() {
         match block.get("type").and_then(Value::as_str) {
             Some("tool_result") => {
                 let id = block.get("tool_use_id").and_then(Value::as_str);
@@ -363,7 +364,18 @@ fn user(v: &Value, state: &mut State, out: &mut Vec<Item>) {
                 });
                 let text = render_tool_result(block);
                 if !text.trim().is_empty() {
-                    out.push(Item::new(Role::ToolResult, text).tool(name).at(ts));
+                    let images = match block.get("content") {
+                        Some(Value::Array(inner)) => {
+                            images_in(inner, &format!("/message/content/{i}/content"))
+                        }
+                        _ => Vec::new(),
+                    };
+                    out.push(
+                        Item::new(Role::ToolResult, text)
+                            .tool(name)
+                            .at(ts)
+                            .images(images),
+                    );
                 }
             }
             Some("text") if human => {
@@ -386,6 +398,28 @@ fn user(v: &Value, state: &mut State, out: &mut Vec<Item>) {
             _ => {}
         }
     }
+    // Pasted images go with the words typed alongside them.
+    if let Some(item) = out[first..].iter_mut().rev().find(|i| i.role == Role::User) {
+        item.images = images_in(&blocks, "/message/content");
+    }
+}
+
+/// Base64 image blocks among `blocks`, which sit at the JSON pointer `at`.
+fn images_in(blocks: &[Value], at: &str) -> Vec<ImageRef> {
+    blocks
+        .iter()
+        .enumerate()
+        .filter(|(_, b)| {
+            b.get("type").and_then(Value::as_str) == Some("image")
+                && b.pointer("/source/type").and_then(Value::as_str) == Some("base64")
+        })
+        .map(|(j, b)| {
+            ImageRef::new(
+                format!("{at}/{j}/source/data"),
+                b.pointer("/source/media_type").and_then(Value::as_str),
+            )
+        })
+        .collect()
 }
 
 /// A prompt typed while the agent was busy exists only as a `queued_command` attachment.

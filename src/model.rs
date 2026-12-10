@@ -192,7 +192,41 @@ pub struct RecordView {
     /// Length of the complete record text before any truncation.
     pub total_chars: u64,
     pub truncated: bool,
+    /// Images in the record, in order; fetch one with an `image` request. Older servers
+    /// leave it out.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub images: Vec<ImageInfo>,
 }
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ImageInfo {
+    /// `image/png` and so on.
+    pub media_type: String,
+    /// Size of the image, in bytes.
+    pub bytes: u64,
+}
+
+/// One image of a record (see [`RecordView::images`]).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ImageRequest {
+    pub record_id: String,
+    /// As in [`ContextRequest::session_id`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_id: Option<String>,
+    /// Which image of the record, counting from 0.
+    #[serde(default)]
+    pub index: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ImageData {
+    pub media_type: String,
+    /// The image file, base64-encoded.
+    pub data: String,
+}
+
+/// Larger images are refused rather than sent (a reply frame holds at most 32 MiB).
+pub const IMAGE_BASE64_MAX: usize = 24 << 20;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BackendInfo {
@@ -322,6 +356,15 @@ impl ReadRequest {
         check_range("max_chars", self.max_chars, MAX_CHARS_MIN, MAX_CHARS_MAX)?;
         check_chars("tool_chars", self.tool_chars)?;
         check_chars("record_chars", self.record_chars)
+    }
+}
+
+impl ImageRequest {
+    pub fn validate(&self) -> Result<(), String> {
+        if self.record_id.trim().is_empty() {
+            return Err("record_id must not be empty".into());
+        }
+        Ok(())
     }
 }
 

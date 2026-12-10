@@ -2,7 +2,7 @@
 
 搜索、浏览、恢复 AI 编程助手会话（Claude Code、Codex、Pi、OpenCode、Grok 等）的命令行工具，覆盖本机和其他机器。机器之间不同步数据：查询时到各台机器现场查，只传结果。起因是 memex 在多机场景下太慢，见 `docs/plan.md` 的"背景"一节。
 
-## 当前状态（2026-11-26）
+## 当前状态（2026-12-10）
 
 - 已完成：远程查询层、交互界面（Alt-M），阶段 2 自研索引（`src/index/`）。本机和 mm 都已切到 native，和 memex 的延迟、结果集对比做完，memex 适配器已删除。结果见 `docs/plan.md` 的阶段 2。
 - 2026-10-31 本机和 mm 都已卸载 memex（连同 herdr 插件），会话搜索只用 sessift。
@@ -15,6 +15,7 @@
 - 2026-10-31 v0.3.2：herdr 新开 tab 恢复时等提示符出来再敲命令（原来命令显示两遍）；浮层左边框压在中文上不再消失（sessift 的 `clear_overlay`，herdr 插件 0.1.1 浮层改成 100% 宽）。
 - 2026-11-08 v0.3.3：远端是 macOS 时，恢复 Claude 会话前先检查钥匙串，SSH 会话里读不到就提示输入密码解锁（原来 Claude 直接要求 /login）；README 写了用 `claude setup-token` 免输密码的办法。只改了客户端。
 - 2026-11-26 v0.4.0：预览和全文默认最新的在前，`O` 切换；全文改成可以向两头扩展的窗口；列表和搜索结果突出 agent 生成的标题（Claude `ai-title` 提前，新读 Codex 的 `session_index.jsonl`），Claude 的回顾成为 `summary` 记录。协议加了 `read.record_chars`、`SearchHit.title`。见 `docs/plan.md` 的"阶段 6"。
+- 2026-12-10 桌面窗口 `sessift-gui`（`gui/`，egui）：工具调用折叠、显示图片。协议加了 `image` 操作和 `RecordView.images`，解析器记下图片在行里的位置（不进索引，没升 `VERSION`）。还没提交、没发版，mm 的远端服务还没更新（不更新时窗口里看不到 mm 上的图片）。
 - **待用户决定**：向量检索做不做（评测里换了说法的 7 条查询全部找不到，其余已全部进前 10）；要不要在索引时屏蔽明文密钥。
 - 代码在 GitHub：https://github.com/kadaliao/sessift （公开仓库，文档和示例里不要出现私人环境信息和真实会话内容）。
 
@@ -53,14 +54,16 @@
 | `src/text.rs`、`src/timefmt.rs` | CJK 安全的截断与宽度、终端控制字符清理；时间解析与格式化 |
 | `src/install.rs` | `sessift remote install` |
 | `tests/` | `cli.rs` 端到端（本地命令代替 SSH），`native.rs` 自研索引，`protocol.rs` 协议层；`fixtures/home/` 是虚构的各来源会话 |
+| `scripts/release.sh` | 发版用的文件：命令行压缩包，签名公证过的 `Sessift.app` 磁盘映像（`gui/macos/` 里是 App 的 `Info.plist` 和图标） |
 | `scripts/bench.py` | 命令行延迟基准；装了 memex 时同时测它作对照 |
 | `scripts/eval.py` | 搜索质量评测，数据在 `~/.sessift/eval/`（真实内容，不进仓库） |
-| `scripts/screenshots/` | README 的 GIF：`demo.py` 造虚构会话，`record.py` 在独立 tmux 里操作真实界面（还有一个假 HOME 里的 herdr），每按一次键截一帧，`gif.py` 用 Playwright 渲染、窗口下方画出按键，ffmpeg 合成 GIF，`term.py` 是共用的 ANSI 转 HTML，`run.sh` 串起来 |
+| `gui/` | 桌面窗口 `sessift-gui`（egui 0.35，workspace 里的第二个 crate）：macOS 原生的样子，会话列表和搜索、长会话虚拟滚动、工具调用折叠、显示图片。结构、开发用截图和性能测量见 `gui/README.md` |
+| `scripts/screenshots/` | README 的 GIF：`demo.py` 造虚构会话，`record.py` 在独立 tmux 里操作真实界面（还有一个假 HOME 里的 herdr），每按一次键截一帧，`gif.py` 用 Playwright 渲染、窗口下方画出按键，ffmpeg 合成 GIF，`term.py` 是共用的 ANSI 转 HTML，`run.sh` 串起来；`gui_demo.py` 给桌面窗口的截图加带图片的虚构会话，`gui_shot.sh` 按窗口号截桌面窗口（不抢焦点） |
 
 ## 常用命令
 
 ```sh
-cargo fmt --check && cargo clippy --all-targets && cargo test   # 提交前必须全部通过
+cargo fmt --all --check && cargo clippy --workspace --all-targets && cargo test --workspace   # 提交前必须全部通过（含 gui/）
 cargo build --release
 install -m 755 target/release/sessift ~/.local/bin/sessift      # 本机安装
 sessift remote install mm                                       # 更新 mm 上的远端服务（改了协议或后端必须做）
@@ -73,7 +76,8 @@ scripts/eval.py --sessift target/release/sessift --compare defaults   # 搜索�
 - 搜索质量评测 `scripts/eval.py`：一组"凭印象找某个会话"的查询（标注了目标会话）和一组主题查询，输出 MRR@10、前 10 命中数、前 10 里自动线程的个数和延迟。查询格式见脚本开头。排序参数可以用 `SESSIFT_RANK` 临时覆盖（如 `--env SESSIFT_RANK=cross=0,title=0`），在同一份索引上比较。
 - README 的 GIF 用 `scripts/screenshots/run.sh` 重新生成：虚构的会话分在两台假机器上，在独立的 tmux 里跑真实的界面（herdr 那段用假 HOME 里单独的 herdr，只链接本仓库的插件），每按一次键截一帧，按键显示在窗口下方（需要 tmux、herdr、Chrome、ffmpeg、Playwright 和 Maple Mono NF CN 字体）。场景和每帧停留时间在 `record.py` 里改。改了界面后重新生成。
 
-- 发版后更新 Homebrew：在 tap 的本地副本（`brew --repository kadaliao/tap`，或 `gh repo clone kadaliao/homebrew-tap`）里把 `Formula/sessift.rb` 的 `url` 改成新版本的包、`sha256` 换成 Release 附带的 `.sha256` 文件里的值，提交推送；然后 `brew audit --strict --online kadaliao/tap/sessift` 和 `brew test kadaliao/tap/sessift` 检查。新版 Homebrew 不加载没信任的 tap，`brew audit` 会直接拒绝，用全名 `brew install` 一次（会自动信任）或 `brew trust kadaliao/tap` 之后再跑。
+- 发版：改 `Cargo.toml` 里 `[workspace.package]` 的版本（命令行和桌面窗口共用），`NOTARY_PROFILE=<配置名> scripts/release.sh` 在 `target/dist/` 生成命令行压缩包和 `Sessift-<版本>.dmg`（各带 `.sha256`），一起传到 GitHub Release。
+- 发版后更新 Homebrew：tap 里命令行是 formula `sessift`，App 是 cask `sessift-gui`（依赖 formula）。`gh workflow run bump.yml -R kadaliao/homebrew-tap` 让 tap 立刻追到新版本（不跑也会在 6 小时内自动追）。手动改的话，在 tap 的本地副本（`brew --repository kadaliao/tap`，或 `gh repo clone kadaliao/homebrew-tap`）里改 `Formula/sessift.rb` 和 `Casks/sessift-gui.rb` 的版本和 `sha256`（Release 附带的 `.sha256` 文件里的值），提交推送；然后 `brew audit --strict --online kadaliao/tap/sessift` 和 `brew test kadaliao/tap/sessift` 检查。新版 Homebrew 不加载没信任的 tap，`brew audit` 会直接拒绝，用全名 `brew install` 一次（会自动信任）或 `brew trust kadaliao/tap` 之后再跑。
 
 测试里所有数据都在临时目录（`SESSIFT_HOME`），不会碰真实的 `~/.sessift`；测试结束会停掉自己起的 broker。
 
@@ -104,7 +108,7 @@ scripts/eval.py --sessift target/release/sessift --compare defaults   # 搜索�
 - **开发时别直接索引全部真实数据**：用 `tests/fixtures/home` 或临时 HOME 里的部分文件（`cp -c` 克隆）加临时 `SESSIFT_HOME`，全量只在最后验证性能时跑。
 - **改了解析器版本（`VERSION`）后，新旧两个二进制会互相把对方的结果重新解析一遍**（版本不同就整个来源重解析）。开发时用临时 `SESSIFT_HOME` 跑新版本，确定后再装到 `~/.local/bin`。
 - **评测会被自己污染**：在 Claude 里读会话、写查询的那个会话和它的子 agent 会话，正文里就有目标会话的内容和查询词，会排到最前。把这些会话的 ID 加进 `~/.sessift/eval/exclude.txt`。
-- **发版的二进制会带上本机路径**：Rust 标准库和依赖的源码路径会编进二进制（几百处家目录路径）。发版时用 `RUSTFLAGS="--remap-path-prefix=$HOME=~ --remap-path-prefix=$PWD=sessift"`，加单独的 `CARGO_TARGET_DIR` 编译（免得冲掉平时的编译缓存），打包前用 `strings` 确认没有家目录路径。
+- **发版的二进制会带上本机路径**：Rust 标准库和依赖的源码路径会编进二进制（几百处家目录路径）。`scripts/release.sh` 用 `--remap-path-prefix` 换掉家目录，用单独的 `CARGO_TARGET_DIR` 编译（免得冲掉平时的编译缓存），打包前用 `strings` 确认没有家目录路径。压缩包也不记文件主人的用户名（v0.4.0 及以前的包里有）。
 - **shell 快捷键只对之后启动的 shell 生效**：herdr 的 pane 会活好几天，改了 `fish_user_key_bindings` 后旧 pane 要 `exec fish`。agent pane 里的 Alt-M 被 agent 收走，所以 herdr 里另用插件。
 - **herdr 插件的 popup 没有 pane ID**：拿不到 `HERDR_PANE_ID`，浮层下面的 pane 从 `HERDR_PLUGIN_CONTEXT_JSON` 的 `focused_pane_id` 取。popup 不能用 `pane send-keys` 操作，测试时直接在普通 pane 里跑 `sessift pick --herdr` 并手动设这个环境变量；popup 用 socket 的 `popup.close` 关。herdr 命令出错时把 JSON 错误写在 stdout、退出码 1。
 - **agent 里跑 sessift 会自动排除当前会话**：`CLAUDE_CODE_SESSION_ID`、`CODEX_THREAD_ID`、`PI_SESSION_ID`、`GROK_SESSION_ID` 里的会话（连同子 agent）不出现在 `search`/`sessions` 里。在 Claude 里调试搜索结果时记得这一点，需要时加 `--include-current`。`tests/cli.rs` 会清掉这些变量。

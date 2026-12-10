@@ -345,20 +345,32 @@ fn read_session(
     ))
 }
 
-/// Texts of records by `(pos, _, part)`, re-reading the session.
-pub fn read_texts(
+/// Records by `(pos, _, part)`, re-reading the session.
+pub fn read_items(
     db: &Path,
     session_id: &str,
     spans: &[(u64, u32, u16)],
-) -> Result<Vec<Option<String>>> {
+) -> Result<Vec<Option<Item>>> {
     let conn = open(db)?;
     let (parts, _) = session_parts(&conn, session_id)?;
     Ok(spans
         .iter()
         .map(|&(pos, _, sub)| {
             let row = parts.get(pos as usize)?;
-            items(row).into_iter().nth(sub as usize).map(|i| i.text)
+            items(row).into_iter().nth(sub as usize)
         })
+        .collect())
+}
+
+#[cfg(test)]
+fn read_texts(
+    db: &Path,
+    session_id: &str,
+    spans: &[(u64, u32, u16)],
+) -> Result<Vec<Option<String>>> {
+    Ok(read_items(db, session_id, spans)?
+        .into_iter()
+        .map(|item| item.map(|item| item.text))
         .collect())
 }
 

@@ -10,6 +10,17 @@
 - **解析约定**：一行产生哪些记录、文字是什么，只能取决于这一行本身。跨行状态只能用来补元数据（工具名、标题、cwd），或者整行跳过。读回记录时，单独重新解析那一行，按序号取对应的记录。测试会对每个样本核对这一点。
 - **未写完的末行**：普通文件里没有换行结尾的最后一行可能还在写，留到下次再解析。压缩文件已经写完，末行照常解析。中间有坏行就跳过并计数。
 - **图片**：图片和 base64 数据永远不进索引。Claude 的工具输出里图片占原始字节的 35%，Codex 占 53%，Pi 占 78%，Grok 的对话记录里占 57%。
+- **读回图片**：解析一行时，记录除了文字还带上这一行里图片数据的位置（JSON pointer），只在读回时用，索引的内容不变，所以不用升解析器版本。数据可以是 `data:<类型>;base64,…` 的 URL，也可以是裸 base64（类型按开头几个字节判断：PNG、JPEG、GIF、WebP），取不出来的图片丢掉。各来源的位置：
+
+  | 来源 | 记录 | 位置 |
+  |---|---|---|
+  | Claude | 工具输出 | `/message/content/<i>/content/<j>/source/data`（`type` 为 `image`、`source.type` 为 `base64`），类型在 `source.media_type` |
+  | Claude | 用户贴的图 | `/message/content/<i>/source/data`，挂在这一行最后一条用户记录上 |
+  | Codex | 用户消息、工具输出 | `/payload/content/<i>/image_url`、`/payload/output/<i>/image_url`（`input_image` 的 data URL，很少见） |
+  | Codex | 生成的图 | `image_generation_call` 的 `/payload/result`，按 PNG |
+  | Pi | 用户消息、工具输出 | `/message/content/<i>/data`，类型在 `mimeType` |
+  | Grok | 工具输出 | `/images/<i>`（字符串）或 `/images/<i>/url` |
+  | OpenCode | — | 暂不支持 |
 - **标题**：用户起的名字优先，其次是 agent 自己生成的标题（会概括会话，比第一句话短，也更好分辨），都没有时取第一条真正的用户消息。压成一行，最多 80 字。各来源的规则见下文。
 - **消息数**：用户消息加助手消息的条数。
 
