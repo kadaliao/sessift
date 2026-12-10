@@ -15,7 +15,7 @@
 - 2026-10-31 v0.3.2：herdr 新开 tab 恢复时等提示符出来再敲命令（原来命令显示两遍）；浮层左边框压在中文上不再消失（sessift 的 `clear_overlay`，herdr 插件 0.1.1 浮层改成 100% 宽）。
 - 2026-11-08 v0.3.3：远端是 macOS 时，恢复 Claude 会话前先检查钥匙串，SSH 会话里读不到就提示输入密码解锁（原来 Claude 直接要求 /login）；README 写了用 `claude setup-token` 免输密码的办法。只改了客户端。
 - 2026-11-26 v0.4.0：预览和全文默认最新的在前，`O` 切换；全文改成可以向两头扩展的窗口；列表和搜索结果突出 agent 生成的标题（Claude `ai-title` 提前，新读 Codex 的 `session_index.jsonl`），Claude 的回顾成为 `summary` 记录。协议加了 `read.record_chars`、`SearchHit.title`。见 `docs/plan.md` 的"阶段 6"。
-- 2026-12-10 桌面窗口 `sessift-gui`（`gui/`，egui）：工具调用折叠、显示图片。协议加了 `image` 操作和 `RecordView.images`，解析器记下图片在行里的位置（不进索引，没升 `VERSION`）。还没提交、没发版，mm 的远端服务还没更新（不更新时窗口里看不到 mm 上的图片）。
+- 2026-12-10 v0.5.0：桌面窗口 `sessift-gui`（`gui/`，egui），macOS 原生的样子，工具调用折叠、显示图片。协议加了 `image` 操作和 `RecordView.images`，解析器记下图片在行里的位置（不进索引，没升 `VERSION`）。发版文件改由 `scripts/release.sh` 生成，App 是签名公证过的 `Sessift.app`（磁盘映像）；Homebrew 加了 cask `sessift-gui`，依赖 formula `sessift`，一条命令两个都装。mm 的远端服务已更新。
 - **待用户决定**：向量检索做不做（评测里换了说法的 7 条查询全部找不到，其余已全部进前 10）；要不要在索引时屏蔽明文密钥。
 - 代码在 GitHub：https://github.com/kadaliao/sessift （公开仓库，文档和示例里不要出现私人环境信息和真实会话内容）。
 
