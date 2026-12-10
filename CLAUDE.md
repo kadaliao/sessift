@@ -18,6 +18,7 @@
 - 2026-12-10 v0.5.0：桌面窗口 `sessift-gui`（`gui/`，egui），macOS 原生的样子，工具调用折叠、显示图片。协议加了 `image` 操作和 `RecordView.images`，解析器记下图片在行里的位置（不进索引，没升 `VERSION`）。发版文件改由 `scripts/release.sh` 生成，App 是签名公证过的 `Sessift.app`（磁盘映像）；Homebrew 加了 cask `sessift-gui`，依赖 formula `sessift`，一条命令两个都装。mm 的远端服务已更新。
 - 2026-12-11 v0.6.0：新增 12 个来源：Antigravity CLI、Gemini CLI、Qwen Code、Copilot CLI、Cursor CLI、Factory Droid、Kimi Code、Goose、Crush、Kilo Code、Cline、Roo Code。只有 Antigravity 用真实会话核对过，其余按源码或发布包实现，见 `docs/plan.md` 的"阶段 7"。服务端也要更新才能查到远端的新来源（mm 已更新）。
 - 2026-12-11 v0.6.1：会话标题也能搜，标题里有全部的词就算命中，见 `docs/plan.md` 的"阶段 8"。两台机器的 App 都要换成这一版，App 搜本机时才用得上。
+- 2026-12-11 v0.6.2：App 里放大图片后，方向键换会话里的上一张、下一张（原来会切到别的会话），下方显示第几张、可以点前后箭头。只改了 App，远端服务不用更新。
 - **待用户决定**：向量检索做不做（评测里换了说法的 7 条查询全部找不到，其余已全部进前 10）；要不要在索引时屏蔽明文密钥。
 - 代码在 GitHub：https://github.com/kadaliao/sessift （公开仓库，文档和示例里不要出现私人环境信息和真实会话内容）。
 
@@ -78,7 +79,7 @@ scripts/eval.py --sessift target/release/sessift --compare defaults   # 搜索�
 - 搜索质量评测 `scripts/eval.py`：一组"凭印象找某个会话"的查询（标注了目标会话）和一组主题查询，输出 MRR@10、前 10 命中数、前 10 里自动线程的个数和延迟。查询格式见脚本开头。排序参数可以用 `SESSIFT_RANK` 临时覆盖（如 `--env SESSIFT_RANK=cross=0,title=0`），在同一份索引上比较。
 - README 的 GIF 用 `scripts/screenshots/run.sh` 重新生成：虚构的会话分在两台假机器上，在独立的 tmux 里跑真实的界面（herdr 那段用假 HOME 里单独的 herdr，只链接本仓库的插件），每按一次键截一帧，按键显示在窗口下方（需要 tmux、herdr、Chrome、ffmpeg、Playwright 和 Maple Mono NF CN 字体）。场景和每帧停留时间在 `record.py` 里改。改了界面后重新生成。
 
-- 发版：改 `Cargo.toml` 里 `[workspace.package]` 的版本（命令行和桌面窗口共用），`NOTARY_PROFILE=<配置名> scripts/release.sh` 在 `target/dist/` 生成命令行压缩包和 `Sessift-<版本>.dmg`（各带 `.sha256`），一起传到 GitHub Release。
+- 发版：改 `Cargo.toml` 里 `[workspace.package]` 的版本（命令行和桌面窗口共用），`NOTARY_PROFILE=<配置名> scripts/release.sh`（配置在单独的钥匙串文件里时加 `NOTARY_KEYCHAIN=<路径>`）在 `target/dist/` 生成命令行压缩包和 `Sessift-<版本>.dmg`（各带 `.sha256`），一起传到 GitHub Release。
 - 发版后更新 Homebrew：tap 里命令行是 formula `sessift`，App 是 cask `sessift-gui`（依赖 formula）。`gh workflow run bump.yml -R kadaliao/homebrew-tap` 让 tap 立刻追到新版本（不跑也会在 6 小时内自动追）。手动改的话，在 tap 的本地副本（`brew --repository kadaliao/tap`，或 `gh repo clone kadaliao/homebrew-tap`）里改 `Formula/sessift.rb` 和 `Casks/sessift-gui.rb` 的版本和 `sha256`（Release 附带的 `.sha256` 文件里的值），提交推送；然后 `brew audit --strict --online kadaliao/tap/sessift` 和 `brew test kadaliao/tap/sessift` 检查。新版 Homebrew 不加载没信任的 tap，`brew audit` 会直接拒绝，用全名 `brew install` 一次（会自动信任）或 `brew trust kadaliao/tap` 之后再跑。
 
 测试里所有数据都在临时目录（`SESSIFT_HOME`），不会碰真实的 `~/.sessift`；测试结束会停掉自己起的 broker。

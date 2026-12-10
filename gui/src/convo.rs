@@ -17,7 +17,7 @@ use tokio::task::JoinHandle;
 
 use crate::images::{Images, Owner, THUMB};
 use crate::mac::{self, Palette};
-use crate::service::{Service, SessionKey};
+use crate::service::{ImageKey, Service, SessionKey};
 use crate::style;
 use crate::thread::{self, Block, Call};
 
@@ -300,6 +300,60 @@ impl Convo {
     /// Esc: close the find bar if it is open. Says whether it was.
     pub fn close_find(&mut self) -> bool {
         std::mem::replace(&mut self.find.open, false)
+    }
+
+    // ----- images -----
+
+    /// The images on show, in the order they appear: (record, index in it, block). Tool calls
+    /// show only their outputs' images, and none while tool calls are hidden.
+    fn image_slots(&self) -> Vec<(usize, u32, usize)> {
+        let mut slots = Vec::new();
+        for (b, block) in self.blocks.iter().enumerate() {
+            if self.hidden(b) {
+                continue;
+            }
+            let records: Vec<usize> = match block {
+                Block::Message(r) => vec![*r],
+                Block::Tools(calls) => calls.iter().filter_map(|c| c.result).collect(),
+            };
+            for r in records {
+                slots.extend((0..self.records[r].images.len() as u32).map(|i| (r, i, b)));
+            }
+        }
+        slots
+    }
+
+    fn image_at(&self, slots: &[(usize, u32, usize)], key: &ImageKey) -> Option<usize> {
+        if key.machine != self.key.machine || key.session_id != self.key.session_id {
+            return None;
+        }
+        slots
+            .iter()
+            .position(|&(r, i, _)| i == key.index && self.records[r].record_id == key.record_id)
+    }
+
+    /// Which of the session's images `key` is (from 1), and how many there are.
+    pub fn image_position(&self, key: &ImageKey) -> Option<(usize, usize)> {
+        let slots = self.image_slots();
+        self.image_at(&slots, key).map(|at| (at + 1, slots.len()))
+    }
+
+    /// The image `by` steps from `key` (negative: earlier), none past either end. Scrolls to
+    /// it when it is in another block, so closing the enlarged view lands there.
+    pub fn step_image(&mut self, key: &ImageKey, by: isize) -> Option<ImageKey> {
+        let slots = self.image_slots();
+        let at = self.image_at(&slots, key)?;
+        let &(r, index, b) = slots.get(at.checked_add_signed(by)?)?;
+        if b != slots[at].2 {
+            self.scroll_to = Some(ScrollTo::Block(b));
+            self.follow_end = false;
+        }
+        Some(ImageKey {
+            machine: self.key.machine.clone(),
+            session_id: self.key.session_id.clone(),
+            record_id: self.records[r].record_id.clone(),
+            index,
+        })
     }
 
     // ----- drawing -----
@@ -1180,5 +1234,81 @@ fn tilde(dir: &str) -> String {
             format!("~{}", &dir[home.len()..])
         }
         _ => dir.to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sessift::model::ImageInfo;
+
+    fn rec(id: &str, role: &str, images: usize) -> RecordView {
+        RecordView {
+            record_id: id.into(),
+            ts_ms: 0,
+            role: role.into(),
+            tool_name: (role.starts_with("tool")).then(|| "Read".to_string()),
+            text: "x".into(),
+            total_chars: 1,
+            truncated: false,
+            images: (0..images)
+                .map(|_| ImageInfo {
+                    media_type: "image/png".into(),
+                    bytes: 10,
+                })
+                .collect(),
+        }
+    }
+
+    fn image(id: &str, index: u32) -> ImageKey {
+        ImageKey {
+            machine: "local".into(),
+            session_id: "s".into(),
+            record_id: id.into(),
+            index,
+        }
+    }
+
+    #[test]
+    fn arrows_step_through_the_images_on_show() {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let key = SessionKey {
+            machine: "local".into(),
+            session_id: "s".into(),
+            source_path: String::new(),
+        };
+        let mut convo = Convo::new(1, key, "claude".into(), String::new(), None, {
+            runtime.spawn(async {})
+        });
+        convo.page(Ok(Page {
+            session_id: "s".into(),
+            source_path: String::new(),
+            offset: 0,
+            total: None,
+            next_offset: None,
+            records: vec![
+                rec("u", "user", 1),
+                rec("call", "tool_use", 1),
+                rec("out", "tool_result", 2),
+                rec("a", "assistant", 1),
+            ],
+        }));
+        // The tool call's own image is never shown, so it is skipped.
+        assert_eq!(convo.image_position(&image("u", 0)), Some((1, 4)));
+        assert_eq!(convo.image_position(&image("call", 0)), None);
+        assert_eq!(convo.step_image(&image("u", 0), 1), Some(image("out", 0)));
+        assert_eq!(convo.step_image(&image("out", 0), 1), Some(image("out", 1)));
+        assert_eq!(convo.step_image(&image("out", 1), 1), Some(image("a", 0)));
+        assert_eq!(convo.step_image(&image("a", 0), 1), None);
+        assert_eq!(convo.step_image(&image("u", 0), -1), None);
+        assert_eq!(convo.step_image(&image("a", 0), -1), Some(image("out", 1)));
+        // Another session's image is not stepped from.
+        let mut other = image("u", 0);
+        other.session_id = "t".into();
+        assert_eq!(convo.step_image(&other, 1), None);
+        // With tool calls hidden, their images are skipped too.
+        convo.hide_tools = true;
+        assert_eq!(convo.image_position(&image("a", 0)), Some((2, 2)));
+        assert_eq!(convo.step_image(&image("u", 0), 1), Some(image("a", 0)));
     }
 }

@@ -431,6 +431,23 @@ impl App {
                 self.refresh();
             }
         }
+        // With an image enlarged, the arrows step through the session's images and the other
+        // keys wait (Space closes the image).
+        if self.images.lightbox.is_some() {
+            let by = ctx.input(|i| {
+                if i.modifiers.command {
+                    0
+                } else if i.key_pressed(Key::ArrowUp) || i.key_pressed(Key::ArrowLeft) {
+                    -1
+                } else if i.key_pressed(Key::ArrowDown) || i.key_pressed(Key::ArrowRight) {
+                    1
+                } else {
+                    0
+                }
+            });
+            self.step_image(by);
+            return;
+        }
         // ↑/↓ walk the list while no text field has the keyboard (the search box hands them
         // over itself); paging keys scroll the session.
         if !ctx.egui_wants_keyboard_input() {
@@ -462,6 +479,20 @@ impl App {
             if let (Some(scroll), Some(convo)) = (scroll, &mut self.convo) {
                 convo.key_scroll(scroll);
             }
+        }
+    }
+
+    /// Show the image `by` steps from the enlarged one, among the session's.
+    fn step_image(&mut self, by: isize) {
+        if by == 0 {
+            return;
+        }
+        let (Some(open), Some(convo)) = (&self.images.lightbox, &mut self.convo) else {
+            return;
+        };
+        if let Some(next) = convo.step_image(open, by) {
+            self.images.want(&self.service, &next);
+            self.images.lightbox = Some(next);
         }
     }
 
@@ -515,7 +546,7 @@ impl App {
                 if edit.changed() {
                     self.typed_at = Some(Instant::now());
                 }
-                if edit.has_focus() {
+                if edit.has_focus() && self.images.lightbox.is_none() {
                     let (up, down) =
                         ui.input(|i| (i.key_pressed(Key::ArrowUp), i.key_pressed(Key::ArrowDown)));
                     self.step(up, down);
@@ -859,7 +890,13 @@ impl App {
                     }
                 }
             });
-        self.images.lightbox(&ctx);
+        let position = self.images.lightbox.as_ref().and_then(|key| {
+            self.convo
+                .as_ref()
+                .and_then(|convo| convo.image_position(key))
+        });
+        let step = self.images.lightbox(&ctx, &self.service, position);
+        self.step_image(step);
         if let Some((text, at)) = &self.toast {
             if at.elapsed() < Duration::from_millis(1600) {
                 // A HUD, as macOS shows for copy and volume.

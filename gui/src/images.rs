@@ -83,6 +83,14 @@ impl Images {
         }
     }
 
+    /// The image's state, asking for it the first time.
+    pub fn want(&mut self, service: &Service, key: &ImageKey) -> &mut ImageState {
+        self.states.entry(key.clone()).or_insert_with(|| {
+            service.image(key.clone());
+            ImageState::Loading
+        })
+    }
+
     /// The record's images as a row of thumbnails, fetching those not asked for yet.
     pub fn thumbnails(
         &mut self,
@@ -117,11 +125,7 @@ impl Images {
             for &(record, index) in all.iter().take(limit) {
                 let info = &record.images[index];
                 let key = Self::key(owner, record, index);
-                let state = self.states.entry(key.clone()).or_insert_with(|| {
-                    service.image(key.clone());
-                    ImageState::Loading
-                });
-                match state {
+                match self.want(service, &key) {
                     ImageState::Loading => {
                         placeholder(ui, &format!("图片加载中 · {}", human_bytes(info.bytes)));
                     }
@@ -158,14 +162,25 @@ impl Images {
         more
     }
 
-    /// The enlarged image over everything, when one is open.
-    pub fn lightbox(&mut self, ctx: &egui::Context) {
+    /// The enlarged image over everything, when one is open. `position` is which of the
+    /// session's images it is (from 1) and how many there are; says how far the arrow
+    /// buttons under it asked to step.
+    pub fn lightbox(
+        &mut self,
+        ctx: &egui::Context,
+        service: &Service,
+        position: Option<(usize, usize)>,
+    ) -> isize {
         let Some(key) = self.lightbox.clone() else {
-            return;
+            return 0;
         };
-        let Some(ImageState::Ready { uri, bytes, ext }) = self.states.get(&key) else {
-            self.lightbox = None;
-            return;
+        // An image stepped to may not have arrived yet.
+        let (ready, notice) = match self.want(service, &key) {
+            ImageState::Ready { uri, bytes, ext } => {
+                (Some((uri.clone(), bytes.clone(), *ext)), None)
+            }
+            ImageState::Loading => (None, Some(("图片加载中…".to_string(), true))),
+            ImageState::Failed(err) => (None, Some((format!("图片读取失败：{err}"), false))),
         };
         let screen = ctx.content_rect();
         let mut close = ctx.input(|i| i.key_pressed(Key::Escape) || i.key_pressed(Key::Space));
@@ -173,25 +188,33 @@ impl Images {
         let modal = egui::Modal::new(Id::new("lightbox"))
             .backdrop_color(Color32::from_black_alpha(170))
             .frame(Frame::NONE)
-            .show(ctx, |ui| {
-                let max = screen.size() - vec2(80.0, 140.0);
-                let response = ui.add(
-                    Image::from_bytes(uri.clone(), bytes.clone())
-                        .max_size(max)
-                        .fit_to_original_size(1.0 / ui.pixels_per_point())
-                        .corner_radius(8)
-                        .sense(Sense::click()),
-                );
-                response.clicked()
+            .show(ctx, |ui| match (&ready, &notice) {
+                (Some((uri, bytes, _)), _) => {
+                    let max = screen.size() - vec2(80.0, 140.0);
+                    let response = ui.add(
+                        Image::from_bytes(uri.clone(), bytes.clone())
+                            .max_size(max)
+                            .fit_to_original_size(1.0 / ui.pixels_per_point())
+                            .corner_radius(8)
+                            .sense(Sense::click()),
+                    );
+                    response.clicked()
+                }
+                (None, Some((text, loading))) => {
+                    lightbox_notice(ui, text, *loading);
+                    false
+                }
+                (None, None) => false,
             });
         // The controls float under the picture, in a dark bar of their own.
         let mut opened = false;
+        let mut step = 0;
         egui::Area::new(Id::new("lightbox-bar"))
             .anchor(egui::Align2::CENTER_BOTTOM, vec2(0.0, -28.0))
             .order(egui::Order::Tooltip)
             .show(ctx, |ui| {
                 Frame::new()
-                    .fill(Color32::from_rgba_unmultiplied(36, 36, 38, 235))
+                    .fill(BAR)
                     .corner_radius(CornerRadius::same(10))
                     .inner_margin(egui::Margin::symmetric(8, 5))
                     .show(ui, |ui| {
@@ -200,9 +223,28 @@ impl Images {
                             let button = |text: String| {
                                 egui::Button::new(RichText::new(text).color(white)).frame(false)
                             };
-                            if ui
-                                .add(button(format!("{}  用预览打开", icon::ARROW_SQUARE_OUT)))
-                                .clicked()
+                            if let Some((at, total)) = position.filter(|&(_, total)| total > 1) {
+                                if ui
+                                    .add_enabled(at > 1, button(icon::CARET_LEFT.to_string()))
+                                    .on_hover_text("上一张（↑ 或 ←）")
+                                    .clicked()
+                                {
+                                    step = -1;
+                                }
+                                ui.label(RichText::new(format!("{at} / {total}")).color(white));
+                                if ui
+                                    .add_enabled(at < total, button(icon::CARET_RIGHT.to_string()))
+                                    .on_hover_text("下一张（↓ 或 →）")
+                                    .clicked()
+                                {
+                                    step = 1;
+                                }
+                                ui.add_space(6.0);
+                            }
+                            if let Some((_, bytes, ext)) = &ready
+                                && ui
+                                    .add(button(format!("{}  用预览打开", icon::ARROW_SQUARE_OUT)))
+                                    .clicked()
                             {
                                 open_in_preview(&key, bytes, ext);
                                 opened = true;
@@ -219,13 +261,38 @@ impl Images {
             });
         // A click on the bar is outside the picture, but must not count as one on the
         // backdrop unless it closed the view.
-        if opened {
-            return;
+        if opened || step != 0 {
+            return step;
         }
         if close || modal.inner || modal.should_close() {
             self.lightbox = None;
         }
+        0
     }
+}
+
+/// The dark bar under the enlarged image, and the panel in its place while there is none.
+const BAR: Color32 = Color32::from_rgba_unmultiplied_const(36, 36, 38, 235);
+
+/// In place of an enlarged image that is loading or failed to load.
+fn lightbox_notice(ui: &mut Ui, text: &str, loading: bool) {
+    let white = Color32::from_gray(235);
+    let (rect, _) = ui.allocate_exact_size(THUMB, Sense::hover());
+    let painter = ui.painter();
+    painter.rect_filled(rect, CornerRadius::same(8), BAR);
+    let galley = painter.layout(
+        text.to_string(),
+        egui::FontId::proportional(13.0),
+        white,
+        rect.width() - 40.0,
+    );
+    let mut center = rect.center();
+    if loading {
+        let spinner = egui::Rect::from_center_size(center - vec2(0.0, 16.0), vec2(20.0, 20.0));
+        egui::Spinner::new().color(white).paint_at(ui, spinner);
+        center.y += 14.0;
+    }
+    painter.galley(center - galley.size() / 2.0, galley, white);
 }
 
 fn placeholder(ui: &mut Ui, text: &str) {

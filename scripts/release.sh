@@ -9,7 +9,8 @@
 #
 # App 用钥匙串里第一个 Developer ID Application 证书签名（SIGN_IDENTITY 可以指定别的），
 # 没有证书时只做 ad-hoc 签名。NOTARY_PROFILE 是 `xcrun notarytool store-credentials` 存下的
-# 配置名，不给就不公证：没公证的 App 别人下载后打不开。公证要联网，每次几分钟。
+# 配置名，不给就不公证：没公证的 App 别人下载后打不开。公证要联网，每次几分钟。配置存在
+# 单独的钥匙串文件里时，用 NOTARY_KEYCHAIN=<路径> 指出来（要先解锁）。
 set -euo pipefail
 cd "$(dirname "$0")/.."
 ROOT=$PWD
@@ -65,7 +66,7 @@ codesign --verify --strict "$APP"
 if [ -n "${NOTARY_PROFILE:-}" ]; then
   echo "▸ 公证 App"
   ditto -c -k --keepParent "$APP" "$OUT/notarize.zip"
-  xcrun notarytool submit "$OUT/notarize.zip" --keychain-profile "$NOTARY_PROFILE" --wait
+  xcrun notarytool submit "$OUT/notarize.zip" --keychain-profile "$NOTARY_PROFILE" ${NOTARY_KEYCHAIN:+--keychain "$NOTARY_KEYCHAIN"} --wait
   xcrun stapler staple "$APP"
   spctl --assess --type execute "$APP"
   rm "$OUT/notarize.zip"
@@ -83,7 +84,7 @@ if [ -n "$IDENTITY" ]; then
 fi
 if [ -n "${NOTARY_PROFILE:-}" ]; then
   echo "▸ 公证磁盘映像"
-  xcrun notarytool submit "$OUT/$DMG" --keychain-profile "$NOTARY_PROFILE" --wait
+  xcrun notarytool submit "$OUT/$DMG" --keychain-profile "$NOTARY_PROFILE" ${NOTARY_KEYCHAIN:+--keychain "$NOTARY_KEYCHAIN"} --wait
   xcrun stapler staple "$OUT/$DMG"
   spctl --assess --type open --context context:primary-signature "$OUT/$DMG"
 fi
