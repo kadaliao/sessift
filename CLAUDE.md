@@ -17,6 +17,7 @@
 - 2026-11-26 v0.4.0：预览和全文默认最新的在前，`O` 切换；全文改成可以向两头扩展的窗口；列表和搜索结果突出 agent 生成的标题（Claude `ai-title` 提前，新读 Codex 的 `session_index.jsonl`），Claude 的回顾成为 `summary` 记录。协议加了 `read.record_chars`、`SearchHit.title`。见 `docs/plan.md` 的"阶段 6"。
 - 2026-12-10 v0.5.0：桌面窗口 `sessift-gui`（`gui/`，egui），macOS 原生的样子，工具调用折叠、显示图片。协议加了 `image` 操作和 `RecordView.images`，解析器记下图片在行里的位置（不进索引，没升 `VERSION`）。发版文件改由 `scripts/release.sh` 生成，App 是签名公证过的 `Sessift.app`（磁盘映像）；Homebrew 加了 cask `sessift-gui`，依赖 formula `sessift`，一条命令两个都装。mm 的远端服务已更新。
 - 2026-12-11 v0.6.0：新增 12 个来源：Antigravity CLI、Gemini CLI、Qwen Code、Copilot CLI、Cursor CLI、Factory Droid、Kimi Code、Goose、Crush、Kilo Code、Cline、Roo Code。只有 Antigravity 用真实会话核对过，其余按源码或发布包实现，见 `docs/plan.md` 的"阶段 7"。服务端也要更新才能查到远端的新来源（mm 已更新）。
+- 2026-12-11 v0.6.1：会话标题也能搜，标题里有全部的词就算命中，见 `docs/plan.md` 的"阶段 8"。两台机器的 App 都要换成这一版，App 搜本机时才用得上。
 - **待用户决定**：向量检索做不做（评测里换了说法的 7 条查询全部找不到，其余已全部进前 10）；要不要在索引时屏蔽明文密钥。
 - 代码在 GitHub：https://github.com/kadaliao/sessift （公开仓库，文档和示例里不要出现私人环境信息和真实会话内容）。
 

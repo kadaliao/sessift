@@ -1,6 +1,8 @@
 //! Ranking sessions for a search. A session's score starts from its best matching record
 //! (BM25 × role weight × session-kind weight) and is then adjusted for how much of the
-//! session matches, its title and how recently it was active.
+//! session matches, its title and how recently it was active. A title that holds the whole
+//! query also counts as a matching record of its own (a user message that is just the title),
+//! so sessions are found by the titles agents give them.
 //!
 //! The settings can be overridden with `SESSIFT_RANK` (comma-separated `key=value`), which
 //! `scripts/eval.py` uses to compare variants on the same index, e.g.
@@ -23,6 +25,8 @@ pub struct Rank {
     pub agg: f32,
     /// Bonus when the session title contains the query (scaled by the share of terms).
     pub title: f32,
+    /// Weight of a title holding every term as a match of its own; 0 matches records only.
+    pub title_match: f32,
     /// Bonus for recent activity, halving every `half_life_days`.
     pub recency: f32,
     pub half_life_days: f32,
@@ -37,6 +41,7 @@ impl Default for Rank {
             cross: 0.5,
             agg: 0.1,
             title: 0.3,
+            title_match: 1.0,
             recency: 0.1,
             half_life_days: 30.0,
         }
@@ -76,6 +81,7 @@ impl Rank {
                 "cross" => self.cross = value,
                 "agg" => self.agg = value,
                 "title" => self.title = value,
+                "title_match" => self.title_match = value,
                 "recency" => self.recency = value,
                 "half_life" => self.half_life_days = value.max(0.01),
                 other => return Err(format!("unknown setting {other:?}")),

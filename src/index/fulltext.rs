@@ -11,18 +11,19 @@ use std::sync::Arc;
 use anyhow::{Context, Result};
 use tantivy::collector::{Collector, SegmentCollector};
 use tantivy::columnar::Column;
+use tantivy::fieldnorm::FieldNormReader;
 use tantivy::merge_policy::{LogMergePolicy, MergeCandidate, MergePolicy};
 use tantivy::query::{
-    BooleanQuery, BoostQuery, ConstScoreQuery, Occur, PhraseQuery, Query, RangeQuery, RegexQuery,
-    TermQuery, TermSetQuery,
+    Bm25Weight, BooleanQuery, BoostQuery, ConstScoreQuery, Occur, PhraseQuery, Query, RangeQuery,
+    RegexQuery, TermQuery, TermSetQuery,
 };
 use tantivy::schema::{
     FAST, Field, INDEXED, IndexRecordOption, STORED, Schema, TextFieldIndexing, TextOptions,
 };
 use tantivy::tokenizer::TextAnalyzer;
 use tantivy::{
-    DocId, Index, IndexReader, IndexWriter, ReloadPolicy, Score, SegmentMeta, SegmentOrdinal,
-    SegmentReader, TantivyDocument, Term,
+    DocId, Index, IndexReader, IndexWriter, ReloadPolicy, Score, Searcher, SegmentMeta,
+    SegmentOrdinal, SegmentReader, TantivyDocument, Term,
 };
 
 use super::directory::IndexDirectory;
@@ -283,6 +284,9 @@ impl FullText {
         let searcher = self.reader.searcher();
         hits.iter()
             .map(|hit| {
+                if hit.from_title {
+                    return None;
+                }
                 let doc: TantivyDocument = searcher.doc(hit.addr).ok()?;
                 doc.get_first(self.fields.text)
                     .and_then(|v| v.as_str())
@@ -365,6 +369,39 @@ impl FullText {
 }
 
 impl FullText {
+    /// A matcher for session titles against `terms`, scored with this index's statistics.
+    pub fn title_matcher(&self, terms: &[String], prefix: Option<&str>) -> TitleMatcher {
+        let searcher = self.reader.searcher();
+        let terms = if searcher.num_docs() == 0 {
+            Vec::new()
+        } else {
+            terms
+                .iter()
+                .filter_map(|term| {
+                    if prefix.is_some_and(|p| p.eq_ignore_ascii_case(term)) {
+                        let word = term.to_ascii_lowercase();
+                        let exact = tokenizer::tokens(&word);
+                        return Some(TitleTerm::Prefix { exact, word });
+                    }
+                    let tokens = tokenizer::tokens(term);
+                    match tokens.as_slice() {
+                        [] => None,
+                        [one] if tokenizer::is_single_cjk(one) => {
+                            one.chars().next().map(TitleTerm::Cjk)
+                        }
+                        _ => Some(TitleTerm::Phrase(tokens)),
+                    }
+                })
+                .collect()
+        };
+        TitleMatcher {
+            searcher,
+            body: self.fields.body,
+            terms,
+            weights: HashMap::new(),
+        }
+    }
+
     /// Records with the word itself (stemmed, as indexed) or an indexed word starting with it.
     fn prefix_query(&self, word: &str) -> Result<Box<dyn Query>> {
         let f = self.fields.body;
@@ -459,6 +496,95 @@ pub fn prefix_term(query: &str) -> Option<String> {
     (word.len() >= 2 && word.bytes().all(|b| b.is_ascii_alphanumeric())).then_some(word)
 }
 
+/// Scores a session title as [`FullText::build_query`] would score a record holding just the
+/// title (before the role and session weights). A title matches when it holds every term.
+pub struct TitleMatcher {
+    searcher: Searcher,
+    body: Field,
+    terms: Vec<TitleTerm>,
+    /// BM25 weights of words and phrases, computed once per query.
+    weights: HashMap<Vec<String>, Option<Bm25Weight>>,
+}
+
+enum TitleTerm {
+    /// A lone CJK character, found anywhere; the index's regex query scores it 1.
+    Cjk(char),
+    /// A word, or a phrase of tokens in a row.
+    Phrase(Vec<String>),
+    /// The unfinished last word: the word itself, or words starting with it at a lower weight.
+    Prefix { exact: Vec<String>, word: String },
+}
+
+impl TitleMatcher {
+    /// The title's score, `tokens` being its tokens; `None` unless it holds every term.
+    pub fn score(&mut self, title: &str, tokens: &[String]) -> Option<f32> {
+        let Self {
+            searcher,
+            body,
+            terms,
+            weights,
+        } = self;
+        if terms.is_empty() || tokens.is_empty() {
+            return None;
+        }
+        let norm = FieldNormReader::fieldnorm_to_id(tokens.len() as u32);
+        let mut bm25 = |phrase: &[String], freq: u32| -> f32 {
+            weights
+                .entry(phrase.to_vec())
+                .or_insert_with(|| {
+                    let terms: Vec<Term> = phrase
+                        .iter()
+                        .map(|t| Term::from_field_text(*body, t))
+                        .collect();
+                    Bm25Weight::for_terms(searcher, &terms).ok()
+                })
+                .as_ref()
+                .map_or(0.0, |w| w.score(norm, freq))
+        };
+        let mut total = 0.0;
+        for term in terms.iter() {
+            total += match term {
+                TitleTerm::Cjk(c) => {
+                    if !title.contains(*c) {
+                        return None;
+                    }
+                    1.0
+                }
+                TitleTerm::Phrase(phrase) => {
+                    let freq = tokens
+                        .windows(phrase.len())
+                        .filter(|w| *w == phrase.as_slice())
+                        .count() as u32;
+                    if freq == 0 {
+                        return None;
+                    }
+                    bm25(phrase, freq)
+                }
+                TitleTerm::Prefix { exact, word } => {
+                    let mut words: Vec<&String> = tokens
+                        .iter()
+                        .filter(|t| exact.contains(t) || t.starts_with(word.as_str()))
+                        .collect();
+                    if words.is_empty() {
+                        return None;
+                    }
+                    words.sort();
+                    words.dedup();
+                    words
+                        .into_iter()
+                        .map(|w| {
+                            let freq = tokens.iter().filter(|t| *t == w).count() as u32;
+                            let boost = if exact.contains(w) { 1.0 } else { PREFIX_BOOST };
+                            boost * bm25(std::slice::from_ref(w), freq)
+                        })
+                        .sum()
+                }
+            };
+        }
+        Some(total)
+    }
+}
+
 /// A session's matches for one query.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SessionMatch {
@@ -474,6 +600,9 @@ pub struct Hit {
     pub score: f32,
     pub ts: i64,
     pub role: u8,
+    /// The session's title matched, not this record (see [`TitleMatcher`]); `addr` names no
+    /// document.
+    pub from_title: bool,
 }
 
 /// Relative weight of a match by role: tool chatter is plentiful and rarely what one means.
@@ -558,6 +687,7 @@ impl Columns {
             score: score * role_weight(role) * session_weight,
             ts: self.ts.first(doc).unwrap_or(0),
             role,
+            from_title: false,
         }
     }
 }
@@ -738,6 +868,53 @@ mod tests {
             .iter()
             .map(|h| (h.sess, h.seq))
             .collect()
+    }
+
+    #[test]
+    fn titles_score_as_a_record_holding_just_the_title() {
+        let titles = [
+            "deploy rollback plan",
+            "部署失败后回滚",
+            "rollback rollback notes",
+        ];
+        let mut docs: Vec<(i64, u32, u8, i64, &str)> = titles
+            .iter()
+            .enumerate()
+            .map(|(i, t)| (i as i64 + 1, 0, 1, 100, *t))
+            .collect();
+        docs.push((
+            9,
+            0,
+            1,
+            100,
+            "a longer message about something else, deploy it later",
+        ));
+        let (_dir, ft) = index_with(&docs);
+        for (query, prefix) in [
+            ("rollback", None),
+            ("回滚", None),
+            ("滚", None),
+            ("rollb", Some("rollb")),
+            ("plans deploy", None),
+            ("deploy 回滚", None),
+        ] {
+            let mut s = spec(query);
+            s.prefix = prefix;
+            let hits = ft.search(&s).unwrap();
+            let mut matcher = ft.title_matcher(&query_terms(query), prefix);
+            for (i, title) in titles.iter().enumerate() {
+                let want = hits
+                    .iter()
+                    .find(|h| h.sess == i as i64 + 1)
+                    .map(|h| h.score);
+                let got = matcher.score(title, &tokenizer::tokens(title));
+                match (want, got) {
+                    (None, None) => {}
+                    (Some(w), Some(g)) => assert!((w - g).abs() < 1e-4, "{query} {title}: {w} {g}"),
+                    _ => panic!("{query} {title}: {want:?} {got:?}"),
+                }
+            }
+        }
     }
 
     #[test]

@@ -1,18 +1,19 @@
 //! Queries against the native index. Before answering, the index catches up with the
 //! transcripts (at most once per `refresh_every`; never waiting for another writer).
 
-use std::collections::HashMap;
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
 use std::os::unix::fs::MetadataExt;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow, bail};
 
-use super::fulltext::{FullText, Hit, SearchSpec, prefix_term, query_terms};
+use super::fulltext::{FullText, Hit, SearchSpec, prefix_term, query_terms, role_weight};
 use super::ingest::{self, INDEX_MESSAGE_BYTES, Report};
 use super::rank::{self, Rank};
 use super::source::{self, Kind, Role, Roots};
-use super::store::{RecordRow, SessionRow, Store};
+use super::store::{RecordRow, SessionRow, Store, TitleRow};
 use super::{IndexPaths, tokenizer};
 use crate::model::{
     BackendInfo, ContextRequest, ImageData, ImageInfo, ImageRequest, Page, ReadRequest, RecordView,
@@ -47,6 +48,40 @@ struct Open {
     ft: FullText,
     /// Identity of the database file, to notice a rebuild by another process.
     db_inode: u64,
+    titles: RefCell<Option<Arc<Titles>>>,
+}
+
+/// Every session title, tokenized, as of one version of the database.
+struct Titles {
+    /// SQLite's `data_version` of this read-only connection: it changes when any other
+    /// connection (the indexer) commits.
+    version: i64,
+    rows: Vec<(TitleRow, Vec<String>)>,
+}
+
+impl Open {
+    /// The session titles, tokenized again only after the database changed.
+    fn titles(&self) -> Result<Arc<Titles>> {
+        let version = self.store.data_version()?;
+        let mut cached = self.titles.borrow_mut();
+        if let Some(titles) = cached.as_ref()
+            && titles.version == version
+        {
+            return Ok(titles.clone());
+        }
+        let rows = self
+            .store
+            .titles()?
+            .into_iter()
+            .map(|row| {
+                let tokens = tokenizer::tokens(&row.title);
+                (row, tokens)
+            })
+            .collect();
+        let titles = Arc::new(Titles { version, rows });
+        *cached = Some(titles.clone());
+        Ok(titles)
+    }
 }
 
 impl NativeIndex {
@@ -144,6 +179,7 @@ impl NativeIndex {
                 store,
                 ft,
                 db_inode: inode,
+                titles: RefCell::new(None),
             });
         }
         guard.as_ref().expect("opened above").ft.refresh_reader()?;
@@ -200,7 +236,7 @@ impl NativeIndex {
             // A session split over several files may come back once per file.
             rank_sessions(open, &spec, rank, req.limit as usize + SPLIT_SLACK)?
         } else {
-            open.ft.search(&spec)?
+            record_hits(open, &spec, rank)?
         };
         let stored = open.ft.stored_texts(&hits);
         let mut sessions: HashMap<i64, Option<SessionRow>> = HashMap::new();
@@ -421,13 +457,107 @@ impl NativeIndex {
     }
 }
 
-/// The best `limit` sessions for a search, each as its best record. A session matches when
-/// one record holds every term or, scored lower, when the terms are spread over its records.
-fn rank_sessions(open: &Open, spec: &SearchSpec, rank: &Rank, limit: usize) -> Result<Vec<Hit>> {
-    let terms: Vec<String> = query_terms(spec.query)
+/// The query's terms that hold something to search for.
+fn search_terms(query: &str) -> Vec<String> {
+    query_terms(query)
         .into_iter()
         .filter(|t| !tokenizer::tokens(t).is_empty())
-        .collect();
+        .collect()
+}
+
+/// Sessions whose title holds every term, each as a hit scored like a user message that is
+/// just the title. The hit names no record until [`place_title_hit`] gives it the session's
+/// first message. Titles are not records of any role, so a role filter leaves them out.
+fn title_hits(open: &Open, spec: &SearchSpec, terms: &[String], rank: &Rank) -> Result<Vec<Hit>> {
+    if spec.role.is_some() || rank.title_match <= 0.0 || terms.is_empty() {
+        return Ok(Vec::new());
+    }
+    let allowed: Option<HashSet<i64>> = spec.sessions.map(|ids| ids.iter().copied().collect());
+    if allowed.as_ref().is_some_and(HashSet::is_empty) {
+        return Ok(Vec::new());
+    }
+    let excluded: HashSet<i64> = spec.exclude.iter().copied().collect();
+    let mut matcher = open.ft.title_matcher(terms, spec.prefix);
+    // A session split over several files (Codex) has its title on each; the first message is
+    // in the earliest.
+    let mut best: HashMap<(&str, &str), (Hit, i64)> = HashMap::new();
+    let titles = open.titles()?;
+    for (row, tokens) in &titles.rows {
+        let started = row.started_ms.unwrap_or(row.last_ms);
+        if allowed.as_ref().is_some_and(|ids| !ids.contains(&row.id))
+            || excluded.contains(&row.id)
+            || spec.since_ms.is_some_and(|t| row.last_ms < t)
+            || spec.until_ms.is_some_and(|t| started > t)
+        {
+            continue;
+        }
+        let Some(score) = matcher.score(&row.title, tokens) else {
+            continue;
+        };
+        let weight = spec
+            .weights
+            .as_ref()
+            .and_then(|w| w.get(&row.id).copied())
+            .unwrap_or(1.0);
+        let hit = Hit {
+            addr: tantivy::DocAddress::new(0, 0),
+            sess: row.id,
+            seq: 0,
+            score: score * role_weight(Role::User as u8) * weight * rank.title_match,
+            ts: row.last_ms,
+            role: Role::User as u8,
+            from_title: true,
+        };
+        let key = (row.source.as_str(), row.session_id.as_str());
+        if best.get(&key).is_none_or(|(_, s)| started < *s) {
+            best.insert(key, (hit, started));
+        }
+    }
+    Ok(best.into_values().map(|(hit, _)| hit).collect())
+}
+
+/// A title hit pointed at its session's first message; `None` when the session has no records.
+fn place_title_hit(open: &Open, mut hit: Hit) -> Result<Option<Hit>> {
+    if !hit.from_title {
+        return Ok(Some(hit));
+    }
+    Ok(open.store.first_message(hit.sess)?.map(|row| {
+        hit.seq = row.seq;
+        hit.ts = row.ts;
+        hit
+    }))
+}
+
+/// The best records for a search. A session whose title holds every term counts as a match
+/// of its first message.
+fn record_hits(open: &Open, spec: &SearchSpec, rank: &Rank) -> Result<Vec<Hit>> {
+    let mut hits = open.ft.search(spec)?;
+    let titles = title_hits(open, spec, &search_terms(spec.query), rank)?;
+    if titles.is_empty() {
+        return Ok(hits);
+    }
+    hits.extend(titles);
+    hits.sort_by(|a, b| b.score.total_cmp(&a.score).then_with(|| b.ts.cmp(&a.ts)));
+    let mut seen = HashSet::new();
+    let mut out = Vec::new();
+    for hit in hits {
+        if out.len() >= spec.limit {
+            break;
+        }
+        if let Some(hit) = place_title_hit(open, hit)?
+            && seen.insert((hit.sess, hit.seq))
+        {
+            out.push(hit);
+        }
+    }
+    Ok(out)
+}
+
+/// The best `limit` sessions for a search, each as its best record. A session matches when
+/// one record holds every term, when its title does or, scored lower, when the terms are
+/// spread over its records.
+fn rank_sessions(open: &Open, spec: &SearchSpec, rank: &Rank, limit: usize) -> Result<Vec<Hit>> {
+    let terms = search_terms(spec.query);
     if terms.is_empty() {
         return Ok(Vec::new());
     }
@@ -462,6 +592,15 @@ fn rank_sessions(open: &Open, spec: &SearchSpec, rank: &Rank, limit: usize) -> R
             found.insert(*sess, (best, rank.base(rank.cross * sum, records)));
         }
     }
+    // A matching title counts as one more matching record; a session that has others shows
+    // the best of those.
+    for title in title_hits(open, spec, &terms, rank)? {
+        let base = rank.base(title.score, 1);
+        found
+            .entry(title.sess)
+            .and_modify(|(_, b)| *b = b.max(base))
+            .or_insert((title, base));
+    }
     let mut ranked: Vec<(Hit, f32)> = found.into_values().collect();
     ranked.sort_by(|a, b| b.1.total_cmp(&a.1).then_with(|| b.0.ts.cmp(&a.0.ts)));
     // Title and recency only reorder the front of the list.
@@ -487,7 +626,11 @@ fn rank_sessions(open: &Open, spec: &SearchSpec, rank: &Rank, limit: usize) -> R
         .collect();
     hits.sort_by(|a, b| b.score.total_cmp(&a.score).then_with(|| b.ts.cmp(&a.ts)));
     hits.truncate(limit);
-    Ok(hits)
+    let mut placed = Vec::with_capacity(hits.len());
+    for hit in hits {
+        placed.extend(place_title_hit(open, hit)?);
+    }
+    Ok(placed)
 }
 
 /// Record views for a page, each text cut to at most `max_chars` (the page budget is applied

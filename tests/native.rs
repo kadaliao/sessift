@@ -310,7 +310,18 @@ fn rebuild_starts_from_scratch() {
 #[test]
 fn compressing_a_rollout_keeps_its_records_without_parsing_again() {
     let env = env();
-    let before = search(&env.index, "回滚");
+    let codex = |env: &Env| {
+        env.index
+            .search(&SearchRequest {
+                filters: Filters {
+                    source: Some("codex".into()),
+                    ..Filters::default()
+                },
+                ..SearchRequest::new("回滚")
+            })
+            .unwrap()
+    };
+    let before = codex(&env);
     let hit = before
         .iter()
         .find(|h| h.source == "codex")
@@ -329,7 +340,7 @@ fn compressing_a_rollout_keeps_its_records_without_parsing_again() {
     assert_eq!(report.files_moved, 1, "{report:?}");
     assert_eq!(report.files_parsed, 0, "{report:?}");
 
-    let after = search(&env.index, "回滚");
+    let after = codex(&env);
     let moved = after.iter().find(|h| h.source == "codex").unwrap();
     assert_eq!(
         moved.record_id, hit.record_id,
@@ -893,6 +904,91 @@ fn codex_thread_names_title_their_sessions() {
         .unwrap()
         .unwrap();
     assert_eq!(main(&env).title.as_deref(), Some("基础设施笔记 v2"));
+}
+
+#[test]
+fn sessions_are_found_by_their_titles() {
+    let env = env();
+    let session = sessions_of(&env.index, "codex")
+        .into_iter()
+        .find(|s| s.kind.as_deref() == Some("main"))
+        .unwrap();
+    let names = env.home.join(".codex/session_index.jsonl");
+    let name = |name: &str| {
+        std::fs::write(
+            &names,
+            format!(
+                "{{\"id\":\"{}\",\"thread_name\":\"{name}\",\"updated_at\":\"2026-03-14T09:31:00Z\"}}\n",
+                session.session_id
+            ),
+        )
+        .unwrap();
+    };
+    // No transcript mentions these words; only the title does.
+    name("灯塔计划 lighthouse rollout");
+    let first = env
+        .index
+        .read(&ReadRequest::new(&session.session_id))
+        .unwrap()
+        .records
+        .into_iter()
+        .find(|r| r.role == "user")
+        .unwrap();
+    let request = |query: &str, edit: &dyn Fn(&mut SearchRequest)| {
+        let mut req = SearchRequest::new(query);
+        edit(&mut req);
+        env.index.search(&req).unwrap()
+    };
+    let ours = |hits: &[sessift::model::SearchHit]| {
+        hits.iter()
+            .filter(|h| h.session_id == session.session_id)
+            .count()
+    };
+
+    // Record by record, the session shows as its first message.
+    let hits = request("lighthouse", &|_| {});
+    assert_eq!(hits.len(), 1, "{hits:#?}");
+    assert_eq!(hits[0].session_id, session.session_id);
+    assert_eq!(hits[0].role, "user");
+    assert_eq!(
+        hits[0].title.as_deref(),
+        Some("灯塔计划 lighthouse rollout")
+    );
+    let opening: String = first.text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let shown = hits[0].snippet.trim_end_matches('…');
+    assert!(opening.starts_with(shown), "{shown:?} / {opening:?}");
+    // Once per session, whole words of the title in Chinese and English, a word still being
+    // typed, a stemmed word.
+    for (query, prefix) in [
+        ("灯塔", false),
+        ("灯塔计划 rollout", false),
+        ("lighthou", true),
+        ("rollouts", false),
+    ] {
+        let hits = request(query, &|r| {
+            r.unique_sessions = true;
+            r.prefix = prefix;
+        });
+        assert_eq!(ours(&hits), 1, "{query}: {hits:#?}");
+    }
+    // Every term must be in the title.
+    assert_eq!(ours(&request("lighthouse 港口", &|_| {})), 0);
+    assert_eq!(ours(&request("lighthou", &|_| {})), 0, "only when typing");
+    // Titles are not records of a role; the other filters apply.
+    let filtered: [&dyn Fn(&mut SearchRequest); 4] = [
+        &|r| r.filters.role = Some("user".into()),
+        &|r| r.filters.exclude_sessions = vec![session.session_id.clone()],
+        &|r| r.filters.source = Some("claude".into()),
+        &|r| r.filters.since_ms = Some(session.last_ms + 1),
+    ];
+    for edit in filtered {
+        assert_eq!(ours(&request("lighthouse", edit)), 0);
+    }
+
+    // A new name is searched as soon as the index has it.
+    name("海港 harbor");
+    assert_eq!(ours(&request("lighthouse", &|_| {})), 0);
+    assert_eq!(ours(&request("harbor", &|_| {})), 1);
 }
 
 #[test]

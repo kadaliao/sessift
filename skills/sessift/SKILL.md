@@ -24,6 +24,7 @@ sessift search 词1 词2 --per-session -n 10 --format jsonl
 - 每行一条命中：`machine`、`session_id`、`record_id`、`score`、`ts`（本地时间，带时区）、`source`、`project`、`title`（会话标题）、`role`、`snippet`、`source_path`（会话文件，一般用不到）。`score` 只在同一次搜索里有比较意义，远低于第一名的命中通常是噪音。
 - 关键词用会话里会出现的字，不要整句话。用户描述的常是现象（"很慢""老是报错"），会话里写的是原因和代码里的名字（fsync、merge、timeout、函数名、报错原文）。先猜几个技术词，中文搜不到就换英文，反过来也一样。
 - 多个词要在同一个会话里都出现。结果太少就减少词，太多就加词或缩小范围。
+- 会话标题也会搜：标题里有全部的词，这个会话就算命中，`snippet` 是它的第一句话。用户记得会话叫什么时，直接搜标题里的词。
 - 缩小范围：`--project <名字>`（最好用，项目名是目录名）、`--since 7d`、`--cwd <目录>`（含子目录）、`--source <来源>`（claude、codex、pi、opencode、grok、antigravity、gemini、qwen、copilot、cursor、droid、kimi、goose、crush、kilo、cline、roo）、`-m <机器>`。`--kind conversation` 去掉子 agent 和自动任务的会话，它们常把同一段提示词重复很多次。
 - 机器：默认查配置里的默认机器，`-m all` 查全部。用户说"Mac mini""另一台"时，先跑 `sessift machines --format jsonl`，看各台机器的 `label`。
 - 按标题扫一遍也很快：`sessift sessions --project <名字> --since 7d -n 20 --format jsonl`。`title` 是用户起的名字或 agent 自己生成的标题（多数工具都会生成），没有时才是用户第一句话。字段还有 `cwd`、`last_at`、`message_count`、`resume_cmd`。

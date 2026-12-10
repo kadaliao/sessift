@@ -104,6 +104,17 @@ pub struct SessionRow {
     pub extra: Option<String>,
 }
 
+/// A session's title, with what a search filters it on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TitleRow {
+    pub id: i64,
+    pub source: String,
+    pub session_id: String,
+    pub title: String,
+    pub started_ms: Option<i64>,
+    pub last_ms: i64,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RecordRow {
     pub seq: u32,
@@ -444,6 +455,32 @@ impl Store {
         Ok(out)
     }
 
+    /// Changes when another connection commits (SQLite's `PRAGMA data_version`).
+    pub fn data_version(&self) -> Result<i64> {
+        Ok(self
+            .conn
+            .query_row("PRAGMA data_version", [], |r| r.get(0))?)
+    }
+
+    /// Every session that has a title.
+    pub fn titles(&self) -> Result<Vec<TitleRow>> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT id, source, session_id, title, started_ms, last_ms FROM sessions
+             WHERE title IS NOT NULL AND title != ''",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            Ok(TitleRow {
+                id: r.get(0)?,
+                source: r.get(1)?,
+                session_id: r.get(2)?,
+                title: r.get(3)?,
+                started_ms: r.get(4)?,
+                last_ms: r.get(5)?,
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
     /// Ids of the sessions a search may return, or `None` when no session-level filter is set.
     /// Excluded sessions are left to [`Store::excluded_ids`]: listing every other session
     /// would make each search filter on thousands of ids.
@@ -543,6 +580,22 @@ impl Store {
             )?
             .query_row(params![sess, seq], record_row)
             .optional()?)
+    }
+
+    /// The session's first user message, or its first record when it has none.
+    pub fn first_message(&self, sess: i64) -> Result<Option<RecordRow>> {
+        let user = self
+            .conn
+            .prepare_cached(
+                "SELECT seq, pos, len, part, ts, role, tool, chars FROM records
+                 WHERE sess = ?1 AND role = 0 ORDER BY seq LIMIT 1",
+            )?
+            .query_row(params![sess], record_row)
+            .optional()?;
+        match user {
+            Some(row) => Ok(Some(row)),
+            None => Ok(self.records(sess, 0, 1)?.pop()),
+        }
     }
 
     /// The record at a transcript location (what a record id names).
