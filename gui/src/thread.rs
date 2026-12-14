@@ -241,26 +241,71 @@ pub fn is_error(text: &str) -> bool {
     t.starts_with("Error") || t.starts_with("<tool_use_error>")
 }
 
-/// Blocks holding `query` (case-insensitive), in order, with the call it is in for tool runs.
-pub fn find(records: &[RecordView], blocks: &[Block], query: &str) -> Vec<(usize, Option<usize>)> {
-    let query = query.trim().to_lowercase();
-    if query.is_empty() {
-        return Vec::new();
+/// `text` in lower case, one character for each of its own, so that positions in the two match.
+pub fn fold(text: &str) -> String {
+    if text.is_ascii() {
+        return text.to_ascii_lowercase();
     }
-    let has = |i: usize| records[i].text.to_lowercase().contains(&query);
+    text.chars().map(fold_char).collect()
+}
+
+pub fn fold_char(c: char) -> char {
+    c.to_lowercase().next().unwrap_or(c)
+}
+
+/// A piece of a session's text that a match can be in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Place {
+    /// A record's text: a message, or the input or output of a tool call.
+    Record(usize),
+    /// The row naming a tool call, by [`Call::key`].
+    Call(usize),
+}
+
+/// The `nth` match in a piece of text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Spot {
+    pub place: Place,
+    pub nth: usize,
+}
+
+/// A match of the find bar's query.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Hit {
+    pub block: usize,
+    pub spot: Spot,
+    /// Bytes into the folded text: says whether it lies in a part not shown yet.
+    pub at: usize,
+}
+
+/// Every match of `query` (case-insensitive) in the order the blocks show them. A tool call
+/// can match by its name too.
+pub fn find(records: &[RecordView], blocks: &[Block], query: &str) -> Vec<Hit> {
+    let query = fold(query.trim());
     let mut out = Vec::new();
+    if query.is_empty() {
+        return out;
+    }
+    let mut add = |block: usize, place: Place, text: &str| {
+        out.extend(
+            fold(text)
+                .match_indices(&query)
+                .enumerate()
+                .map(|(nth, (at, _))| Hit {
+                    block,
+                    spot: Spot { place, nth },
+                    at,
+                }),
+        );
+    };
     for (b, block) in blocks.iter().enumerate() {
         match block {
-            Block::Message(i) => {
-                if has(*i) {
-                    out.push((b, None));
-                }
-            }
+            Block::Message(i) => add(b, Place::Record(*i), &records[*i].text),
             Block::Tools(calls) => {
                 for call in calls {
-                    let named = tool_name(records, call).to_lowercase().contains(&query);
-                    if named || call.records().any(has) {
-                        out.push((b, Some(call.key())));
+                    add(b, Place::Call(call.key()), &tool_name(records, call));
+                    for r in call.records() {
+                        add(b, Place::Record(r), &records[r].text);
                     }
                 }
             }
@@ -335,20 +380,40 @@ mod tests {
     }
 
     #[test]
-    fn find_points_into_tool_runs() {
+    fn find_lists_every_match_in_reading_order() {
         let records = vec![
-            rec("user", None, "Deploy it"),
+            rec("user", None, "Deploy it, then deploy again"),
             rec("tool_use", Some("Bash"), "make deploy"),
             rec("tool_result", Some("Bash"), "DEPLOYED to prod"),
-            rec("assistant", None, "done"),
+            rec("assistant", None, "部署完成：Déploy"),
         ];
         let blocks = blocks(&records);
+        let found = |query: &str| -> Vec<(usize, Place, usize, usize)> {
+            find(&records, &blocks, query)
+                .into_iter()
+                .map(|h| (h.block, h.spot.place, h.spot.nth, h.at))
+                .collect()
+        };
         assert_eq!(
-            find(&records, &blocks, "deploy"),
-            vec![(0, None), (1, Some(1))]
+            found(" deploy "),
+            vec![
+                (0, Place::Record(0), 0, 0),
+                (0, Place::Record(0), 1, 16),
+                (1, Place::Record(1), 0, 5),
+                (1, Place::Record(2), 0, 0),
+            ]
         );
-        assert_eq!(find(&records, &blocks, "bash"), vec![(1, Some(1))]);
-        assert!(find(&records, &blocks, "  ").is_empty());
+        assert_eq!(found("bash"), vec![(1, Place::Call(1), 0, 0)]);
+        assert_eq!(found("完成"), vec![(2, Place::Record(3), 0, 6)]);
+        assert_eq!(found("DÉPLOY"), vec![(2, Place::Record(3), 0, 15)]);
+        assert!(found("  ").is_empty());
+    }
+
+    #[test]
+    fn folding_keeps_one_character_for_each() {
+        assert_eq!(fold("ABC 部署"), "abc 部署");
+        // Lower case of İ is two characters; only the first is kept.
+        assert_eq!(fold("İX").chars().count(), 2);
     }
 
     #[test]

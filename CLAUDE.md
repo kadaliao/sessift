@@ -19,6 +19,7 @@
 - 2026-12-11 v0.6.0：新增 12 个来源：Antigravity CLI、Gemini CLI、Qwen Code、Copilot CLI、Cursor CLI、Factory Droid、Kimi Code、Goose、Crush、Kilo Code、Cline、Roo Code。只有 Antigravity 用真实会话核对过，其余按源码或发布包实现，见 `docs/plan.md` 的"阶段 7"。服务端也要更新才能查到远端的新来源（mm 已更新）。
 - 2026-12-11 v0.6.1：会话标题也能搜，标题里有全部的词就算命中，见 `docs/plan.md` 的"阶段 8"。两台机器的 App 都要换成这一版，App 搜本机时才用得上。
 - 2026-12-11 v0.6.2：App 里放大图片后，方向键换会话里的上一张、下一张（原来会切到别的会话），下方显示第几张、可以点前后箭头。只改了 App，远端服务不用更新。
+- 2026-12-14 v0.6.3：App 里高亮搜到的词（⌘F 会话内查找，左侧搜索框的词也标），查找按每一处算、直接滚到那个词，折叠的工具调用和没显示出来的长输出会自动展开。实现在 `gui/src/marks.rs`。只改了 App，远端服务不用更新。
 - **待用户决定**：向量检索做不做（评测里换了说法的 7 条查询全部找不到，其余已全部进前 10）；要不要在索引时屏蔽明文密钥。
 - 代码在 GitHub：https://github.com/kadaliao/sessift （公开仓库，文档和示例里不要出现私人环境信息和真实会话内容）。
 

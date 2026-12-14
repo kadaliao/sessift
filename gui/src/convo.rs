@@ -4,6 +4,7 @@
 //! where it was, so nothing jumps.
 
 use std::collections::HashSet;
+use std::ops::Range;
 use std::time::{Duration, Instant};
 
 use eframe::egui::{
@@ -17,9 +18,10 @@ use tokio::task::JoinHandle;
 
 use crate::images::{Images, Owner, THUMB};
 use crate::mac::{self, Palette};
+use crate::marks::Marks;
 use crate::service::{ImageKey, Service, SessionKey};
 use crate::style;
-use crate::thread::{self, Block, Call};
+use crate::thread::{self, Block, Call, Hit, Place, Spot};
 
 /// Widest the text column gets; wider windows centre it.
 const COLUMN: f32 = 980.0;
@@ -55,6 +57,10 @@ pub struct Convo {
     target: Option<String>,
     flash: Option<(usize, Instant)>,
     scroll_to: Option<ScrollTo>,
+    /// Where the match being scrolled to is in its block (top, bottom), once it was drawn.
+    spot: Option<(f32, f32)>,
+    /// The blocks laid out in the last frame.
+    drawn: Range<usize>,
     /// The first block in view and how far the view's top is into it, last frame.
     anchor: Option<(usize, f32)>,
     /// Keep the end in view (after "末尾") until the user scrolls or clicks.
@@ -66,6 +72,9 @@ pub struct Convo {
     resized: bool,
     pub hide_tools: bool,
     find: Find,
+    /// The words of the search across sessions, marked while the find bar is closed.
+    searched: Vec<String>,
+    marks: Marks,
     task: Option<JoinHandle<()>>,
 }
 
@@ -79,6 +88,8 @@ pub enum KeyScroll {
 #[derive(Debug, Clone, Copy)]
 enum ScrollTo {
     Block(usize),
+    /// The match `marks.wanted`, in this block.
+    Match(usize),
     Top,
 }
 
@@ -87,8 +98,11 @@ struct Find {
     open: bool,
     focus: bool,
     query: String,
+    /// What `hits` answers.
     searched: String,
-    hits: Vec<(usize, Option<usize>)>,
+    /// The records changed since: look again, staying on the same match.
+    stale: bool,
+    hits: Vec<Hit>,
     at: usize,
 }
 
@@ -137,6 +151,8 @@ impl Convo {
             target,
             flash: None,
             scroll_to: None,
+            spot: None,
+            drawn: 0..0,
             anchor: None,
             follow_end: false,
             scroll_by: None,
@@ -145,6 +161,8 @@ impl Convo {
             resized: false,
             hide_tools: false,
             find: Find::default(),
+            searched: Vec::new(),
+            marks: Marks::default(),
             task: Some(task),
         }
     }
@@ -179,6 +197,7 @@ impl Convo {
                     && slot.record_id == record.record_id
                 {
                     *slot = thread::for_display(record);
+                    self.find.stale = true;
                     self.forget_height_of_record(index);
                 }
             }
@@ -198,9 +217,7 @@ impl Convo {
         self.blocks = blocks;
         // Estimated when next laid out.
         self.heights.resize(self.blocks.len(), f32::NAN);
-        if !self.find.searched.is_empty() {
-            self.find.searched.clear();
-        }
+        self.find.stale = true;
     }
 
     fn forget_height_of_record(&mut self, record: usize) {
@@ -223,32 +240,63 @@ impl Convo {
             return;
         };
         self.target = None;
-        if let Some(b) = self
+        let Some(block) = self
             .blocks
             .iter()
             .position(|b| b.records().contains(&record))
-        {
-            self.reveal(b, Some(record));
-        }
+        else {
+            return;
+        };
+        // The first of the words in it.
+        let text = thread::fold(&self.records[record].text);
+        let at = self
+            .searched
+            .iter()
+            .filter_map(|term| text.find(term.as_str()))
+            .min();
+        self.reveal(&Hit {
+            block,
+            spot: Spot {
+                place: Place::Record(record),
+                nth: 0,
+            },
+            at: at.unwrap_or(0),
+        });
+        self.flash = Some((block, Instant::now()));
     }
 
-    /// Scroll to block `b`, opening the run and call that hold `record`, and flash it.
-    fn reveal(&mut self, b: usize, record: Option<usize>) {
+    /// Scroll to a match, opening the run and call that hold it.
+    fn reveal(&mut self, hit: &Hit) {
+        let b = hit.block;
         if let Block::Tools(calls) = &self.blocks[b] {
-            if calls.len() > 1 {
-                self.open_runs.insert(self.blocks[b].key());
+            let mut opened = calls.len() > 1 && self.open_runs.insert(self.blocks[b].key());
+            if let Place::Record(r) = hit.spot.place {
+                if let Some(call) = calls.iter().find(|c| c.records().any(|x| x == r)) {
+                    opened |= self.open_calls.insert(call.key());
+                }
+                let head = thread::head(&self.records[r].text, TEXT_LINES, TEXT_CHARS);
+                if hit.at >= thread::fold(head).len() {
+                    opened |= self.whole.insert(r);
+                }
             }
-            if let Some(call) =
-                record.and_then(|r| calls.iter().find(|c| c.records().any(|x| x == r)))
-            {
-                self.open_calls.insert(call.key());
+            if opened {
+                self.heights[b] = f32::NAN;
             }
-            self.heights[b] = f32::NAN;
             self.hide_tools = false;
         }
-        self.scroll_to = Some(ScrollTo::Block(b));
+        self.scroll_to = Some(ScrollTo::Match(b));
+        self.marks.wanted = Some(hit.spot);
+        self.spot = None;
         self.follow_end = false;
-        self.flash = Some((b, Instant::now()));
+        self.flash = None;
+    }
+
+    /// Mark the words of the search across sessions (none when it is empty).
+    pub fn highlight(&mut self, query: &str) {
+        self.searched = sessift::text::query_terms(query)
+            .iter()
+            .map(|t| thread::fold(t))
+            .collect();
     }
 
     pub fn view_top(&self) -> f32 {
@@ -256,6 +304,7 @@ impl Convo {
     }
 
     pub fn scroll_to_end(&mut self) {
+        self.scroll_to = None;
         self.follow_end = true;
     }
 
@@ -270,7 +319,7 @@ impl Convo {
                 self.follow_end = false;
                 self.scroll_to = Some(ScrollTo::Top);
             }
-            KeyScroll::End => self.follow_end = true,
+            KeyScroll::End => self.scroll_to_end(),
         }
     }
 
@@ -297,8 +346,19 @@ impl Convo {
         self.find.focus = true;
     }
 
-    /// Esc: close the find bar if it is open. Says whether it was.
+    /// Find `query` and go to its match `nth` (from 0), as typing and stepping would.
+    pub fn find_text(&mut self, query: &str, nth: usize) {
+        self.find.open = true;
+        self.find.query = query.to_string();
+        self.search();
+        self.step_hit(nth as isize);
+    }
+
+    /// Close the find bar if it is open, and with it all highlighting. Says whether it was.
     pub fn close_find(&mut self) -> bool {
+        if self.find.open && !self.find.query.trim().is_empty() {
+            self.searched.clear();
+        }
         std::mem::replace(&mut self.find.open, false)
     }
 
@@ -363,6 +423,12 @@ impl Convo {
         self.toolbar(ui, cx);
         if self.find.open {
             self.find_bar(ui);
+            self.marks.set_terms([self.find.query.as_str()]);
+            self.marks.current = self.find.hits.get(self.find.at).map(|h| h.spot);
+        } else {
+            self.marks
+                .set_terms(self.searched.iter().map(String::as_str));
+            self.marks.current = None;
         }
         if let Some(err) = &self.error {
             Frame::new()
@@ -403,12 +469,9 @@ impl Convo {
                     ui.spacing_mut().item_spacing.x = 2.0;
                     if mac::icon_button(ui, icon::MAGNIFYING_GLASS, "查找（⌘F）", self.find.open)
                         .clicked()
+                        && !self.close_find()
                     {
-                        if self.find.open {
-                            self.find.open = false;
-                        } else {
-                            self.open_find();
-                        }
+                        self.open_find();
                     }
                     let copy = mac::icon_button(ui, icon::COPY, "复制", false);
                     egui::Popup::menu(&copy).show(|ui| {
@@ -580,13 +643,7 @@ impl Convo {
                     if std::mem::take(&mut self.find.focus) {
                         edit.request_focus();
                     }
-                    if self.find.query != self.find.searched {
-                        self.find.searched = self.find.query.clone();
-                        self.find.hits =
-                            thread::find(&self.records, &self.blocks, &self.find.query);
-                        self.find.at = 0;
-                        self.goto_hit();
-                    }
+                    self.search();
                     let enter = edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
                     let back = ui.input(|i| i.modifiers.shift);
                     if mac::icon_button(ui, icon::CARET_UP, "上一个（⇧↩）", false).clicked()
@@ -613,7 +670,7 @@ impl Convo {
                     }
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         if ui.button("完成").clicked() {
-                            self.find.open = false;
+                            self.close_find();
                         }
                     });
                 });
@@ -626,6 +683,27 @@ impl Convo {
         );
     }
 
+    /// Bring the matches up to date with the query and the records. A new query goes to its
+    /// first match; more records leave the view alone.
+    fn search(&mut self) {
+        let query = self.find.query.trim();
+        let new = query != self.find.searched;
+        if !new && !self.find.stale {
+            return;
+        }
+        self.find.searched = query.to_string();
+        self.find.stale = false;
+        let hits = thread::find(&self.records, &self.blocks, query);
+        let old = std::mem::replace(&mut self.find.hits, hits);
+        let here = old.get(self.find.at).filter(|_| !new);
+        self.find.at = here
+            .and_then(|old| self.find.hits.iter().position(|h| h.spot == old.spot))
+            .unwrap_or(0);
+        if here.is_none() {
+            self.goto_hit();
+        }
+    }
+
     fn step_hit(&mut self, by: isize) {
         let n = self.find.hits.len() as isize;
         if n == 0 {
@@ -636,8 +714,8 @@ impl Convo {
     }
 
     fn goto_hit(&mut self) {
-        if let Some(&(b, call)) = self.find.hits.get(self.find.at) {
-            self.reveal(b, call);
+        if let Some(hit) = self.find.hits.get(self.find.at).copied() {
+            self.reveal(&hit);
         }
     }
 
@@ -688,16 +766,24 @@ impl Convo {
         } else if let Some(by) = self.scroll_by.take() {
             Some((self.view_top + by).clamp(0.0, end))
         } else {
-            match self.scroll_to {
+            let jump = match self.scroll_to {
                 Some(ScrollTo::Top) => Some(0.0),
                 Some(ScrollTo::Block(b)) => Some((offsets[b] - 8.0).max(0.0)),
-                None => self
-                    .anchor
+                Some(ScrollTo::Match(b)) => self.match_offset(b, offsets[b], end),
+                None => None,
+            };
+            jump.or_else(|| {
+                self.anchor
                     .take()
                     .filter(|_| std::mem::take(&mut self.resized))
-                    .map(|(b, into)| offsets[b.min(self.blocks.len() - 1)] + into),
-            }
+                    .map(|(b, into)| offsets[b.min(self.blocks.len() - 1)] + into)
+            })
         };
+        // The wanted match is looked for as long as the view is on its way there.
+        let aimed = self.spot.is_some();
+        if !matches!(self.scroll_to, Some(ScrollTo::Match(_))) {
+            self.marks.wanted = None;
+        }
         if let Some(y) = wanted {
             area = area.vertical_scroll_offset(y);
             self.anchor = None;
@@ -715,6 +801,7 @@ impl Convo {
                 .partition_point(|&o| o < from)
                 .saturating_sub(1);
             let mut anchor = None;
+            self.drawn = first..first;
             for (b, &offset) in offsets
                 .iter()
                 .enumerate()
@@ -743,6 +830,10 @@ impl Convo {
                         },
                     )
                     .response;
+                self.drawn.end = b + 1;
+                if let Some(found) = self.marks.found.take() {
+                    self.spot = Some((found.top() - top, found.bottom() - top));
+                }
                 let height = response.rect.height() + GAP;
                 if let Some((flashed, at)) = self.flash
                     && flashed == b
@@ -780,9 +871,34 @@ impl Convo {
             // Lay out again with the measured heights, keeping the block in view in place.
             self.resized = true;
             ui.ctx().request_repaint();
+        } else if let Some(ScrollTo::Match(b)) = self.scroll_to
+            && !aimed
+        {
+            // Now that the match has been drawn, go to it. One that is not in the text as
+            // drawn (a link's address) leaves its block to go to.
+            if self.spot.is_none() && (self.drawn.contains(&b) || self.hidden(b)) {
+                self.scroll_to = Some(ScrollTo::Block(b));
+                self.flash = Some((b, Instant::now()));
+            }
+            ui.ctx().request_repaint();
         } else {
             self.scroll_to = None;
         }
+    }
+
+    /// Where to scroll for the wanted match, in block `b` at `offset`: a third down the view,
+    /// or nowhere when it is in view already. Its block first, when that is not laid out yet.
+    fn match_offset(&self, b: usize, offset: f32, end: f32) -> Option<f32> {
+        let Some((top, bottom)) = self.spot else {
+            return (!self.drawn.contains(&b)).then_some((offset - 8.0).clamp(0.0, end));
+        };
+        let (top, bottom) = (offset + top, offset + bottom);
+        let margin = (self.view_height / 8.0).min(40.0);
+        let view = self.view_top + margin..=self.view_top + self.view_height - margin;
+        let at = (top - self.view_height / 3.0).clamp(0.0, end);
+        // Near the start or the end there may be nothing left to scroll.
+        let in_view = view.contains(&top) && view.contains(&bottom);
+        (!in_view).then_some(at)
     }
 
     /// A height to lay out with until the block is drawn.
@@ -889,11 +1005,14 @@ impl Convo {
                     }
                 });
                 ui.add_space(3.0);
-                if record.role == "user" {
-                    ui.add(Label::new(RichText::new(record.text.trim_end()).color(p.text)).wrap());
-                } else {
-                    CommonMarkViewer::new().show(ui, cx.md, &record.text);
-                }
+                self.marks.show(ui, Some(Place::Record(r)), |ui| {
+                    if record.role == "user" {
+                        let text = RichText::new(record.text.trim_end()).color(p.text);
+                        ui.add(Label::new(text).wrap());
+                    } else {
+                        CommonMarkViewer::new().show(ui, cx.md, &record.text);
+                    }
+                });
                 if !record.images.is_empty() {
                     ui.add_space(6.0);
                     cx.images.thumbnails(ui, cx.service, &owner, record);
@@ -928,11 +1047,13 @@ impl Convo {
             );
             ui.label(RichText::new(icon::STACK).size(14.0).color(p.secondary));
             ui.label(mac::semibold(format!("{} 次工具调用", calls.len()), 12.5).color(p.text));
-            ui.add(
-                Label::new(RichText::new(summary).size(12.0).color(p.secondary))
-                    .truncate()
-                    .selectable(false),
-            );
+            self.marks.show(ui, None, |ui| {
+                ui.add(
+                    Label::new(RichText::new(summary).size(12.0).color(p.secondary))
+                        .truncate()
+                        .selectable(false),
+                )
+            });
             if errors > 0 {
                 ui.label(
                     RichText::new(format!("{} {errors} 个出错", icon::WARNING_CIRCLE))
@@ -1028,17 +1149,21 @@ impl Convo {
                         } else {
                             p.secondary
                         }));
-                        ui.label(mac::semibold(&name, 12.5).color(p.text));
-                        ui.add(
-                            Label::new(
-                                RichText::new(thread::call_line(input, 200))
-                                    .monospace()
-                                    .size(11.5)
-                                    .color(p.secondary),
-                            )
-                            .truncate()
-                            .selectable(false),
-                        );
+                        self.marks.show(ui, Some(Place::Call(key)), |ui| {
+                            ui.label(mac::semibold(&name, 12.5).color(p.text));
+                        });
+                        self.marks.show(ui, None, |ui| {
+                            ui.add(
+                                Label::new(
+                                    RichText::new(thread::call_line(input, 200))
+                                        .monospace()
+                                        .size(11.5)
+                                        .color(p.secondary),
+                                )
+                                .truncate()
+                                .selectable(false),
+                            );
+                        });
                     },
                     |ui| {
                         if failed {
@@ -1120,10 +1245,10 @@ impl Convo {
                 if shown.is_empty() {
                     ui.label(RichText::new("（空）").color(p.secondary));
                 } else {
-                    ui.add(
-                        Label::new(RichText::new(shown).monospace().size(12.0).color(p.text))
-                            .wrap(),
-                    );
+                    self.marks.show(ui, Some(Place::Record(r)), |ui| {
+                        let text = RichText::new(shown).monospace().size(12.0).color(p.text);
+                        ui.add(Label::new(text).wrap());
+                    });
                 }
                 if shown.len() < record.text.len()
                     && ui
@@ -1310,5 +1435,217 @@ mod tests {
         convo.hide_tools = true;
         assert_eq!(convo.image_position(&image("a", 0)), Some((2, 2)));
         assert_eq!(convo.step_image(&image("u", 0), 1), Some(image("a", 0)));
+    }
+
+    /// A conversation on show in a window that is not there.
+    struct Window {
+        ctx: egui::Context,
+        service: Service,
+        images: Images,
+        md: CommonMarkCache,
+        convo: Convo,
+    }
+
+    impl Window {
+        const SIZE: egui::Vec2 = vec2(900.0, 600.0);
+
+        fn new(records: Vec<RecordView>, target: Option<&str>, searched: &str) -> Self {
+            let ctx = egui::Context::default();
+            ctx.set_fonts(crate::fonts::definitions());
+            mac::apply(&ctx);
+            let service = Service::offline(ctx.clone());
+            let key = SessionKey {
+                machine: "local".into(),
+                session_id: "s".into(),
+                source_path: String::new(),
+            };
+            let mut convo = Convo::new(
+                1,
+                key,
+                "claude".into(),
+                "t".into(),
+                target.map(str::to_string),
+                service.idle_task(),
+            );
+            convo.highlight(searched);
+            convo.page(Ok(Page {
+                session_id: "s".into(),
+                source_path: String::new(),
+                offset: 0,
+                total: None,
+                next_offset: None,
+                records,
+            }));
+            Self {
+                ctx,
+                service,
+                images: Images::default(),
+                md: CommonMarkCache::default(),
+                convo,
+            }
+        }
+
+        /// Draw until the view has settled; the marked words in view then, top to bottom, and
+        /// whether each is the current match.
+        fn settle(&mut self) -> Vec<(String, bool)> {
+            let mut marked = Vec::new();
+            for _ in 0..12 {
+                let input = egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), Self::SIZE)),
+                    ..Default::default()
+                };
+                let mut toast = None;
+                let output = self.ctx.clone().run_ui(input, |ui| {
+                    self.convo.show(
+                        ui,
+                        &mut Cx {
+                            service: &self.service,
+                            images: &mut self.images,
+                            md: &mut self.md,
+                            toast: &mut toast,
+                        },
+                    );
+                });
+                marked = crate::marks::tests::marked(&output.shapes);
+            }
+            assert!(self.convo.scroll_to.is_none(), "the view settles");
+            marked.into_iter().map(|m| (m.text, m.current)).collect()
+        }
+    }
+
+    /// 200 lines, with `words` on some of them.
+    fn long(words: &[(usize, &str)]) -> String {
+        (0..200)
+            .map(|i| match words.iter().find(|(line, _)| *line == i) {
+                Some((_, word)) => format!("line {i} {word} here\n\n"),
+                None => format!("line {i}\n\n"),
+            })
+            .collect()
+    }
+
+    fn text(id: &str, role: &str, text: &str) -> RecordView {
+        RecordView {
+            text: text.into(),
+            ..rec(id, role, 0)
+        }
+    }
+
+    #[test]
+    fn find_marks_matches_and_goes_to_each() {
+        let mut output = "x\n".repeat(TEXT_LINES + 50);
+        output.push_str("the Needle past the cut\n");
+        let mut w = Window::new(
+            vec![
+                text("a", "user", "hello"),
+                text(
+                    "b",
+                    "assistant",
+                    &long(&[(3, "**needle**"), (150, "NEEDLE")]),
+                ),
+                text("c", "tool_use", "ls"),
+                text("d", "tool_result", "nothing"),
+                text("e", "tool_use", "cat"),
+                text("f", "tool_result", &output),
+                text("g", "assistant", "bye needle, bye"),
+            ],
+            None,
+            "",
+        );
+        assert_eq!(w.settle(), vec![], "nothing is marked before a search");
+
+        let current = |word: &str| (word.to_string(), true);
+        w.convo.find_text("needle", 0);
+        assert_eq!(w.convo.find.hits.len(), 4);
+        assert_eq!(w.settle(), vec![current("needle")]);
+        // The same message again, far below, which takes scrolling within it.
+        let top = w.convo.view_top;
+        w.convo.step_hit(1);
+        assert_eq!(w.settle(), vec![current("NEEDLE")]);
+        assert!(w.convo.view_top > top + 1000.0);
+        // Folded away in a run of calls, beyond what an output shows at first.
+        w.convo.step_hit(1);
+        assert!(w.settle().contains(&current("Needle")));
+        w.convo.step_hit(1);
+        assert!(w.settle().contains(&current("needle")));
+
+        // Another word: the marks move to it.
+        w.convo.find_text("bye", 1);
+        assert_eq!(w.settle(), vec![("bye".into(), false), current("bye")]);
+        // No query, or no find bar: no marks.
+        w.convo.find_text("", 0);
+        assert_eq!(w.settle(), vec![]);
+        w.convo.find_text("bye", 0);
+        assert_eq!(w.settle().len(), 2);
+        assert!(w.convo.close_find());
+        assert_eq!(w.settle(), vec![]);
+    }
+
+    #[test]
+    fn a_search_hit_opens_at_its_words() {
+        let mut w = Window::new(
+            vec![
+                text("a", "user", &long(&[])),
+                text("b", "assistant", &long(&[(120, "deploy"), (121, "prod")])),
+            ],
+            Some("b"),
+            "Deploy prod",
+        );
+        let plain = |word: &str| (word.to_string(), false);
+        assert_eq!(w.settle(), vec![plain("deploy"), plain("prod")]);
+        // The search changes while the session is open, then ends.
+        w.convo.highlight("prod");
+        assert_eq!(w.settle(), vec![plain("prod")]);
+        w.convo.highlight("");
+        assert_eq!(w.settle(), vec![]);
+        // Closing the find bar leaves nothing marked, the words of the search included.
+        w.convo.highlight("prod");
+        w.convo.find_text("prod", 0);
+        assert_eq!(w.settle(), vec![("prod".into(), true)]);
+        w.convo.close_find();
+        assert_eq!(w.settle(), vec![]);
+    }
+
+    #[test]
+    fn a_match_that_is_not_drawn_leaves_its_message_in_view() {
+        let mut w = Window::new(
+            vec![
+                text("a", "user", &long(&[])),
+                text(
+                    "b",
+                    "assistant",
+                    "see [the page](https://example.com/needle)",
+                ),
+                text("c", "user", &long(&[])),
+            ],
+            None,
+            "",
+        );
+        w.convo.find_text("needle", 0);
+        assert_eq!(w.settle(), vec![]);
+        // Its top, with a little room above.
+        assert!((w.convo.view_top - (w.convo.heights[0] - 8.0)).abs() < 1.0);
+    }
+
+    #[test]
+    fn more_records_keep_the_current_match() {
+        let page = |offset: u32, records: Vec<RecordView>| Page {
+            session_id: "s".into(),
+            source_path: String::new(),
+            offset,
+            total: None,
+            next_offset: None,
+            records,
+        };
+        let mut w = Window::new(
+            vec![text("a", "user", "needle needle"), text("b", "user", "x")],
+            None,
+            "",
+        );
+        w.convo.find_text("needle", 1);
+        w.settle();
+        w.convo.page(Ok(page(2, vec![text("c", "user", "needle")])));
+        w.convo.search();
+        assert_eq!((w.convo.find.at, w.convo.find.hits.len()), (1, 3));
+        assert!(w.convo.scroll_to.is_none(), "the view stays");
     }
 }

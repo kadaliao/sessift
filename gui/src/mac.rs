@@ -42,6 +42,12 @@ pub struct Palette {
     pub red: Color32,
     pub red_fill: Color32,
     pub menu: Color32,
+    /// Behind the words searched for, and their colour on it; then the same for the match the
+    /// find bar is on.
+    pub mark: Color32,
+    pub mark_text: Color32,
+    pub mark_current: Color32,
+    pub mark_current_text: Color32,
 }
 
 impl Palette {
@@ -66,6 +72,10 @@ impl Palette {
             red: Color32::from_rgb(0xE5, 0x34, 0x2A),
             red_fill: Color32::from_rgb(0xFF, 0xF1, 0xF0),
             menu: Color32::from_rgb(0xF6, 0xF6, 0xF6),
+            mark: Color32::from_rgb(0xFF, 0xEE, 0x99),
+            mark_text: Color32::from_rgb(0x26, 0x26, 0x26),
+            mark_current: Color32::from_rgb(0xFF, 0xB3, 0x2E),
+            mark_current_text: Color32::BLACK,
         }
     }
 
@@ -90,6 +100,10 @@ impl Palette {
             red: Color32::from_rgb(0xFF, 0x45, 0x3A),
             red_fill: Color32::from_rgb(0x3A, 0x22, 0x22),
             menu: Color32::from_rgb(0x2C, 0x2C, 0x2E),
+            mark: Color32::from_rgb(0x6A, 0x58, 0x12),
+            mark_text: Color32::from_rgb(0xF5, 0xF2, 0xE4),
+            mark_current: Color32::from_rgb(0xFF, 0xB8, 0x2E),
+            mark_current_text: Color32::BLACK,
         }
     }
 

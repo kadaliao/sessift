@@ -132,6 +132,33 @@ impl Service {
         })
     }
 
+    /// A service that asks no one, for tests of the views.
+    #[cfg(test)]
+    pub fn offline(ctx: eframe::egui::Context) -> Self {
+        let (tx, events) = mpsc::channel();
+        Self {
+            runtime: tokio::runtime::Runtime::new().unwrap(),
+            inner: Arc::new(Inner {
+                paths: Paths {
+                    home: "/nonexistent".into(),
+                },
+                config: Config::default(),
+                local: OnceCell::new_with(Some(Err("offline".into()))),
+                remotes: Mutex::new(HashMap::new()),
+                images: Semaphore::new(1),
+                tx,
+                ctx,
+            }),
+            events,
+            machines: Vec::new(),
+        }
+    }
+
+    #[cfg(test)]
+    pub fn idle_task(&self) -> JoinHandle<()> {
+        self.runtime.spawn(async {})
+    }
+
     /// Machines queried by default: this one and every enabled machine of the config.
     pub fn machines(&self) -> &[String] {
         &self.machines

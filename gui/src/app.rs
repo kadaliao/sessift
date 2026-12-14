@@ -121,6 +121,9 @@ struct Shot {
     session: Option<SessionKey>,
     expand: bool,
     end: bool,
+    /// Look for this in the session, and go to its match `find_at` (from 0).
+    find: Option<String>,
+    find_at: usize,
     /// Open the first image enlarged, or a sidebar menu (`machine`, `source`, `kind`).
     lightbox: bool,
     menu: Option<String>,
@@ -158,6 +161,10 @@ impl Shot {
             }),
             expand: var("SESSIFT_GUI_EXPAND").is_some(),
             end: var("SESSIFT_GUI_END").is_some(),
+            find: var("SESSIFT_GUI_FIND"),
+            find_at: var("SESSIFT_GUI_FIND_AT")
+                .and_then(|n| n.parse().ok())
+                .unwrap_or(0),
             lightbox: var("SESSIFT_GUI_LIGHTBOX").is_some(),
             menu: var("SESSIFT_GUI_MENU"),
             bench: var("SESSIFT_GUI_BENCH").map(|_| Bench::default()),
@@ -258,6 +265,9 @@ impl App {
             ..List::default()
         };
         self.selected = None;
+        if let Some(convo) = &mut self.convo {
+            convo.highlight(&query);
+        }
         self.list.tasks = if query.is_empty() {
             let req = SessionsRequest {
                 limit: LIST_PAGE,
@@ -311,14 +321,16 @@ impl App {
         }
         self.loads += 1;
         let task = self.service.open(self.loads, row.key.clone());
-        self.convo = Some(Convo::new(
+        let mut convo = Convo::new(
             self.loads,
             row.key,
             row.source,
             row.title,
             row.record_id,
             task,
-        ));
+        );
+        convo.highlight(&self.list.query);
+        self.convo = Some(convo);
     }
 
     fn events(&mut self) {
@@ -716,6 +728,9 @@ impl App {
             }
             if shot.end {
                 convo.scroll_to_end();
+            }
+            if let Some(find) = &shot.find {
+                convo.find_text(find, shot.find_at);
             }
             shot.ready_at = Some(Instant::now());
         }

@@ -11,6 +11,7 @@ sessift 的桌面窗口（[egui](https://github.com/emilk/egui) / eframe），�
 | `app.rs` | 窗口状态：会话列表、搜索（停止打字 220ms 后搜）、筛选、快捷键、开发用的截图 |
 | `convo.rs` | 一个会话的阅读区：分页加载、按块虚拟滚动（先估高度，画过一次后记下实际高度，滚动位置按视野顶端那一块保持不动）、工具调用折叠、会话内查找 |
 | `thread.rs` | 把记录分成块：一条消息一块，连续的工具调用和输出合成一块，输出按工具名配对到最早一个还没配上的调用 |
+| `marks.rs` | 高亮搜索的词：文字照常画完，再到绘制列表里按字形找匹配的位置，在字的后面加底色。普通文本、Markdown、代码框都走这一条路；要滚动到的那一处在哪里，也是这样得到的 |
 | `images.rs` | 图片按需取回、缩略图、放大查看 |
 | `mac.rs` | macOS 的样子：浅色和深色的系统配色、字号，egui 没有原生样式的控件（工具栏图标按钮、下拉菜单按钮、菜单项、分段控件、搜索框、拖动窗口的区域） |
 | `fonts.rs` | 系统字体：SF Pro（可变字体，中粗体用 `wght` 590）、苹方（常规和中粗体两个字形）、SF Mono，加上 Phosphor 图标；用 mmap 读，不拷贝 |
@@ -27,6 +28,7 @@ sessift 的桌面窗口（[egui](https://github.com/emilk/egui) / eframe），�
 | `SESSIFT_GUI_OPEN=<机器>/<会话 ID>` | 直接打开这个会话 |
 | `SESSIFT_GUI_EXPAND=1` | 展开全部工具调用 |
 | `SESSIFT_GUI_END=1` | 跳到末尾 |
+| `SESSIFT_GUI_FIND=<词>` | 在会话里查找这个词，停在第一处；`SESSIFT_GUI_FIND_AT=<n>` 停在第 n 处（从 0 开始） |
 | `SESSIFT_GUI_LIGHTBOX=1` | 放大第一张取回的图片 |
 | `SESSIFT_GUI_MENU=machine` / `source` / `kind` | 打开侧栏的一个下拉菜单 |
 | `SESSIFT_GUI_BENCH=1` | 每帧往下翻一页直到底，在标准错误输出每帧耗时的中位数、p95 和最大值 |
