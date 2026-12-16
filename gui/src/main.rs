@@ -6,6 +6,7 @@ mod fonts;
 mod images;
 mod mac;
 mod marks;
+mod record;
 mod service;
 mod style;
 mod thread;
@@ -32,7 +33,16 @@ fn main() -> eframe::Result {
     // A development screenshot run (see gui/README.md) must not take the keyboard from
     // whatever the user is typing in: the window floats on top without becoming active, so it
     // is drawn, and the app does not come to the front.
-    let shot = std::env::var_os("SESSIFT_GUI_SHOT").is_some();
+    let shot = std::env::var_os("SESSIFT_GUI_SHOT").is_some()
+        || std::env::var_os("SESSIFT_GUI_RECORD").is_some();
+    // SESSIFT_GUI_SIZE=<w>x<h> (points) for development runs: a recording sized for a video.
+    let size = std::env::var("SESSIFT_GUI_SIZE")
+        .ok()
+        .and_then(|v| {
+            let (w, h) = v.split_once('x')?;
+            Some([w.parse::<f32>().ok()?, h.parse::<f32>().ok()?])
+        })
+        .unwrap_or([1280.0, 840.0]);
     let mut viewport = eframe::egui::ViewportBuilder::default();
     // Inside Sessift.app the Dock takes the bundle's icon; run bare (cargo run), it would show a
     // generic one.
@@ -46,7 +56,7 @@ fn main() -> eframe::Result {
         // draw their own top bars around the traffic lights.
         viewport: viewport
             .with_title("sessift")
-            .with_inner_size([1280.0, 840.0])
+            .with_inner_size(size)
             .with_min_inner_size([760.0, 480.0])
             .with_fullsize_content_view(true)
             .with_titlebar_shown(false)
@@ -94,7 +104,9 @@ fn main() -> eframe::Result {
                 ctx.set_theme(theme);
                 ctx.send_viewport_cmd(eframe::egui::ViewportCommand::SetTheme(window));
             }
-            let vibrant = vibrancy(cc);
+            // A recording paints the sidebar itself: the material behind the window is not in
+            // the pixels the app reads back.
+            let vibrant = std::env::var_os("SESSIFT_GUI_RECORD").is_none() && vibrancy(cc);
             let service = service::Service::start(ctx)?;
             Ok(Box::new(app::App::new(service, vibrant)))
         }),

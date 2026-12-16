@@ -45,6 +45,10 @@ scripts/screenshots/gui_shot.sh $D docs/images/gui.png SESSIFT_GUI_THEME=light S
 sips --resampleWidth 1600 docs/images/gui.png   # README 里的截图是这样生成的
 ```
 
+### 录操作视频
+
+`SESSIFT_GUI_RECORD=<out.mp4>` 加 `SESSIFT_GUI_SCRIPT=<脚本>` 时，窗口按脚本移动指针、点击、滚动、按键、打字（`record.rs` 开头有脚本格式），把每一帧画面按真实的快慢交给 ffmpeg 录成 60 帧的视频：哪一帧慢了，视频里就停在那里。旁边写一个同名的 `.json`，记着每帧的指针位置和指针样式（视频里没有指针，要自己画）、每帧界面代码的耗时、每次打开会话用了多久。窗口和截图模式一样置顶、不抢键盘鼠标；侧栏不用系统材质，由 egui 自己涂色。`SESSIFT_GUI_SIZE=1280x760` 指定窗口大小（点）。产品介绍视频就是这样录的。
+
 测性能要用 release 编译。2026-12 在一个 432MB、2700 条记录、600 多张图的真实会话上：打开 0.3～0.6 秒；工具折叠时翻页每帧中位数 0.7ms、p95 3.5ms；全部展开时 2.0ms、6.7ms。
 
 ## 打包成 App

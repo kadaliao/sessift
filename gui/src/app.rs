@@ -195,6 +195,9 @@ pub struct App {
     list_follow: bool,
     toast: Option<(String, Instant)>,
     shot: Option<Shot>,
+    /// A scripted recording (SESSIFT_GUI_RECORD), and the load it waits on: (load number, opened).
+    rec: Option<crate::record::Recorder>,
+    rec_load: Option<(u64, Instant)>,
     /// How long the last frame's UI code took (development runs).
     frame_time: Option<Duration>,
     /// The window is see-through with the sidebar material behind it.
@@ -221,6 +224,8 @@ impl App {
             list_follow: false,
             toast: None,
             shot,
+            rec: crate::record::Recorder::from_env(),
+            rec_load: None,
             frame_time: None,
             vibrant,
         };
@@ -331,6 +336,7 @@ impl App {
         );
         convo.highlight(&self.list.query);
         self.convo = Some(convo);
+        self.rec_load = Some((self.loads, Instant::now()));
     }
 
     fn events(&mut self) {
@@ -843,7 +849,23 @@ impl eframe::App for App {
         }
         self.shortcuts(ctx);
         let frame_time = self.frame_time.take();
+        if let Some(rec) = &mut self.rec {
+            if let (Some((load, at)), Some(convo)) = (self.rec_load, &self.convo)
+                && convo.load == load
+                && !convo.loading
+            {
+                rec.loaded(convo.records.len(), at.elapsed().as_secs_f32());
+                self.rec_load = None;
+            }
+            rec.after(ctx, frame_time);
+        }
         self.screenshot(ctx, frame_time);
+    }
+
+    fn raw_input_hook(&mut self, ctx: &egui::Context, raw_input: &mut egui::RawInput) {
+        if let Some(rec) = &mut self.rec {
+            rec.hook(ctx, raw_input);
+        }
     }
 
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
