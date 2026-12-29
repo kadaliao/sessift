@@ -1,0 +1,21 @@
+{
+  "name": "Sessift",
+  "slug": "sessift",
+  "identifier": "com.kadaliao.sessift",
+  "version": "0.1.0",
+  "copyright": "© 2026 Kada Liao",
+  "out": "build",
+  "ios": {
+    "infoPlist": {
+      "NSLocalNetworkUsageDescription": "连接同一网络里的电脑，读取上面的会话。"
+    }
+  },
+  "android": {
+    "identifier": "com.kadaliao.sessift",
+    "minSdk": 26,
+    "adaptiveIcon": {
+      "foreground": "resources/icon-foreground.png",
+      "background": "#3A67E8"
+    }
+  }
+}

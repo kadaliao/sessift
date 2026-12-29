@@ -13,6 +13,8 @@
 //! 0.5  move 160 220 0.6        # glide to (160, 220) in 0.6 s
 //! 1.2  click
 //! 2.0  scroll 900 1.5          # 900 points down over 1.5 s
+//! 3.0  zoom 2 0.5              # pinch out to twice the size in 0.5 s
+//! 3.6  drag -200 80 0.4        # press, move by (-200, 80) in 0.4 s, release
 //! 4.0  type 8 回滚              # 8 characters a second
 //! 6.0  key F cmd               # ⌘F; also shift, alt, ctrl
 //! 9.0  end
@@ -27,7 +29,7 @@ use std::time::{Duration, Instant};
 
 use eframe::egui::{
     self, ColorImage, CursorIcon, Event, Key, Modifiers, MouseWheelUnit, PointerButton, Pos2,
-    TouchPhase, pos2, vec2,
+    TouchPhase, Vec2, pos2, vec2,
 };
 
 const FPS: f64 = 60.0;
@@ -36,6 +38,8 @@ enum Step {
     Move { to: Pos2, secs: f64 },
     Click,
     Scroll { by: f32, secs: f64 },
+    Zoom { factor: f32, secs: f64 },
+    Drag { by: Vec2, secs: f64 },
     Type { per_sec: f64, text: Vec<char> },
     Key { key: Key, modifiers: Modifiers },
     End,
@@ -52,6 +56,19 @@ enum Running {
     Scroll {
         by: f32,
         done: f32,
+        start: f64,
+        secs: f64,
+    },
+    /// A pinch: `done` is how much of the factor's logarithm has gone out.
+    Zoom {
+        factor: f32,
+        done: f32,
+        start: f64,
+        secs: f64,
+    },
+    Drag {
+        from: Pos2,
+        by: Vec2,
         start: f64,
         secs: f64,
     },
@@ -193,6 +210,27 @@ impl Recorder {
                     start: at,
                     secs: *secs,
                 }),
+                Step::Zoom { factor, secs } => self.running.push(Running::Zoom {
+                    factor: *factor,
+                    done: 0.0,
+                    start: at,
+                    secs: *secs,
+                }),
+                Step::Drag { by, secs } => {
+                    input.events.push(Event::PointerButton {
+                        pos: self.pointer,
+                        button: PointerButton::Primary,
+                        pressed: true,
+                        modifiers: mods,
+                    });
+                    self.running.push(Running::Drag {
+                        from: self.pointer,
+                        by: *by,
+                        start: at,
+                        secs: *secs,
+                    });
+                    self.log.push(format!("{{\"t\":{t:.4},\"drag\":true}}"));
+                }
                 Step::Type { per_sec, text } => self.running.push(Running::Type {
                     per_sec: *per_sec,
                     text: text.clone(),
@@ -248,6 +286,37 @@ impl Recorder {
                     phase: TouchPhase::Move,
                     modifiers: Modifiers::NONE,
                 });
+                k < 1.0
+            }
+            Running::Zoom {
+                factor,
+                done,
+                start,
+                secs,
+            } => {
+                let k = ease(((t - *start) / secs.max(1e-6)).clamp(0.0, 1.0)) as f32;
+                let step = factor.ln() * k - *done;
+                *done += step;
+                input.events.push(Event::Zoom(step.exp()));
+                k < 1.0
+            }
+            Running::Drag {
+                from,
+                by,
+                start,
+                secs,
+            } => {
+                let k = ease(((t - *start) / secs.max(1e-6)).clamp(0.0, 1.0)) as f32;
+                *pointer = *from + *by * k;
+                input.events.push(Event::PointerMoved(*pointer));
+                if k >= 1.0 {
+                    input.events.push(Event::PointerButton {
+                        pos: *pointer,
+                        button: PointerButton::Primary,
+                        pressed: false,
+                        modifiers: mods,
+                    });
+                }
                 k < 1.0
             }
             Running::Type {
@@ -334,6 +403,14 @@ fn parse(line: &str) -> Option<(f64, Step)> {
             secs: num(words.next()).unwrap_or(0.4),
         },
         "click" => Step::Click,
+        "zoom" => Step::Zoom {
+            factor: num(words.next())? as f32,
+            secs: num(words.next()).unwrap_or(0.4),
+        },
+        "drag" => Step::Drag {
+            by: vec2(num(words.next())? as f32, num(words.next())? as f32),
+            secs: num(words.next()).unwrap_or(0.4),
+        },
         "scroll" => Step::Scroll {
             by: num(words.next())? as f32,
             secs: num(words.next()).unwrap_or(0.5),
@@ -392,6 +469,9 @@ fn cursor_name(icon: CursorIcon) -> &'static str {
         CursorIcon::PointingHand => "hand",
         CursorIcon::Text => "text",
         CursorIcon::ResizeHorizontal | CursorIcon::ResizeColumn => "resize",
+        CursorIcon::ZoomIn => "zoom-in",
+        CursorIcon::Grab => "grab",
+        CursorIcon::Grabbing => "grabbing",
         _ => "arrow",
     }
 }

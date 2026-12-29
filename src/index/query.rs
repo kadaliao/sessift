@@ -17,7 +17,7 @@ use super::store::{RecordRow, SessionRow, Store, TitleRow};
 use super::{IndexPaths, tokenizer};
 use crate::model::{
     BackendInfo, ContextRequest, ImageData, ImageInfo, ImageRequest, Page, ReadRequest, RecordView,
-    SearchHit, SearchRequest, SessionSummary, SessionsRequest,
+    SearchHit, SearchRequest, SessionSummary, SessionsRequest, SourceCount, SourcesRequest,
 };
 use crate::text;
 
@@ -325,6 +325,20 @@ impl NativeIndex {
             .list_sessions(&req.filters, req.limit, req.offset)?
             .into_iter()
             .map(summary)
+            .collect())
+    }
+
+    pub fn sources(&self, req: &SourcesRequest) -> Result<Vec<SourceCount>> {
+        let guard = self.prepare()?;
+        let open = guard.as_ref().expect("prepared");
+        Ok(open
+            .store
+            .count_sources(&req.filters)?
+            .into_iter()
+            .map(|(source, sessions)| SourceCount {
+                source,
+                sessions: sessions.min(u32::MAX as u64) as u32,
+            })
             .collect())
     }
 

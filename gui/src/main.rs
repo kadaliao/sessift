@@ -10,6 +10,7 @@ mod record;
 mod service;
 mod style;
 mod thread;
+mod zoom;
 
 use clap::Parser;
 

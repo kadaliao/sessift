@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::model::{
     ContextRequest, ImageData, ImageRequest, Page, ReadRequest, SearchHit, SearchRequest,
-    ServerInfo, SessionSummary, SessionsRequest,
+    ServerInfo, SessionSummary, SessionsRequest, SourceCount, SourcesRequest,
 };
 
 pub const PROTOCOL: u32 = 1;
@@ -24,6 +24,9 @@ pub enum Op {
     Context(ContextRequest),
     /// One image of a record; replies with `image`. Older servers answer `unsupported`.
     Image(ImageRequest),
+    /// How many sessions each source has; replies with `sources`. Older servers answer
+    /// `unsupported`.
+    Sources(SourcesRequest),
     /// Broker only: report pool state.
     BrokerStatus,
 }
@@ -38,6 +41,7 @@ impl Op {
             Op::Read(_) => "read",
             Op::Context(_) => "context",
             Op::Image(_) => "image",
+            Op::Sources(_) => "sources",
             Op::BrokerStatus => "broker_status",
         }
     }
@@ -50,6 +54,7 @@ impl Op {
         "read",
         "context",
         "image",
+        "sources",
         "broker_status",
     ];
 }
@@ -63,6 +68,7 @@ pub enum Reply {
     Sessions { sessions: Vec<SessionSummary> },
     Page(Page),
     Image(ImageData),
+    Sources { sources: Vec<SourceCount> },
     BrokerStatus(BrokerStatus),
 }
 

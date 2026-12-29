@@ -112,7 +112,7 @@ pub struct MachineSel {
 #[derive(Args, Debug)]
 pub struct FilterArgs {
     /// Only this source: claude, codex, pi, opencode, grok, antigravity, gemini, qwen, copilot,
-    /// cursor, droid, kimi, goose, crush, kilo, cline or roo
+    /// cursor, droid, kimi, goose, crush, kilo, cline, roo or dsh
     #[arg(long)]
     pub source: Option<String>,
     /// Only this project
@@ -150,6 +150,7 @@ const CURRENT_SESSION_VARS: &[&str] = &[
     "QWEN_CODE_SESSION_ID",
     "CURSOR_CONVERSATION_ID",
     "KIMI_CODE_SESSION_ID",
+    "DSH_SESSION_ID",
 ];
 
 /// The sessions of the agents this command runs under; nested agents give several.

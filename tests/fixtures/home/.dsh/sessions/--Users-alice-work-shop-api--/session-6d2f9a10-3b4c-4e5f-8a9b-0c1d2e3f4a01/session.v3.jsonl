@@ -1,0 +1,2 @@
+{"type":"session","version":3,"id":"session-6d2f9a10-3b4c-4e5f-8a9b-0c1d2e3f4a01","createdAt":1772442000000,"cwd":"/Users/alice/work/shop-api","isSeeded":false,"delegationDepth":0,"agentPreset":"standard"}
+{"type":"user/message","seq":0,"time":1772442001000,"data":{"id":"m0","role":"user","content":[{"type":"text","text":"旧版本的日志不该被读到"}],"source":{"kind":"user"}},"surfaceOp":"append"}

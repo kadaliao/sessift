@@ -195,7 +195,12 @@ async fn dispatch(
             ErrorCode::Unsupported,
             "broker_status is only served by the broker",
         ))),
-        Op::Search(_) | Op::Sessions(_) | Op::Read(_) | Op::Context(_) | Op::Image(_) => None,
+        Op::Search(_)
+        | Op::Sessions(_)
+        | Op::Read(_)
+        | Op::Context(_)
+        | Op::Image(_)
+        | Op::Sources(_) => None,
     };
     if let Some(result) = immediate {
         let msg = match result {

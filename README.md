@@ -1,6 +1,6 @@
 # sessift
 
-在本机和其他机器上，一起搜索、浏览、恢复 AI 编程助手的会话：Claude Code、Codex、Pi、OpenCode、Grok、Antigravity、Gemini CLI、Copilot CLI、Cursor CLI 等 17 种工具（见[支持的来源](#支持的来源)）。
+在本机和其他机器上，一起搜索、浏览、恢复 AI 编程助手的会话：Claude Code、Codex、Pi、OpenCode、Grok、Antigravity、Gemini CLI、Copilot CLI、Cursor CLI、DeepSeek Harness 等 18 种工具（见[支持的来源](#支持的来源)）。
 
 ![在 shell 里按 Alt-M 打开，边打字边搜，Tab 分栏预览，e 把恢复命令放到命令行](docs/images/search.gif)
 
@@ -80,7 +80,8 @@ description = "搜索并恢复 agent 会话"
 想坐下来从头读一个长会话时，用桌面窗口 `sessift-gui` 更顺手。界面照 macOS 自带应用的样子做：系统字体、侧栏半透明、跟随系统的深色模式。
 
 - 连续的工具调用折叠成一行（"15 次工具调用 Read ×8 · Bash ×6"，出错的标红），点开逐条看，每条调用和输出也是一行，再点开才是全文；长输出先显示 400 行。
-- 图片直接显示：贴进对话的图、截图工具的输出，折叠时缩略图也留在原处，点击放大，放大后方向键换到会话里的上一张、下一张，"用预览打开"交给系统的看图程序。远端机器上的图片按需取回。
+- 图片直接显示：贴进对话的图、截图工具的输出，折叠时缩略图也留在原处，点击放大。放大后可以再缩放：双指捏合、⌘ 加滚轮、⌘+ / ⌘- / ⌘0，双击在"适合窗口"和实际大小之间切换，比窗口大时拖动或滚动看别处；方向键换到会话里的上一张、下一张，"用预览打开"交给系统的看图程序。远端机器上的图片按需取回。
+- 侧栏按机器、来源、时间（最近 24 小时、7 天、30 天、90 天）和会话种类筛选。
 - 助手的回复按 Markdown 排版；"只看对话"隐藏全部工具调用；⌘F 在会话里查找，⌘K 搜索全部会话，搜到的词在正文里高亮；PageUp/PageDown、空格、Home/End 翻页。
 
 ```sh
@@ -200,8 +201,9 @@ sessift skill install
 | Kilo Code | `~/.local/share/kilo` | `kilo --session` |
 | Cline | `~/.cline/data`，以及 VS Code 等编辑器里旧版扩展的任务 | `cline --id` |
 | Roo Code | VS Code 等编辑器里扩展的任务 | 没有，改为在终端里阅读 |
+| DeepSeek Harness | `~/.dsh/sessions`（包括压缩的 `.jsonl.zstd`） | 没有，改为在终端里阅读 |
 
-各工具改位置的环境变量（如 `CODEX_HOME`、`COPILOT_HOME`）也认。恢复时先回到会话的工作目录；子 agent 的会话恢复它的父会话。会话列表默认只列人参与的对话，子 agent 和脚本跑的会话按 `a` 或 `--kind all` 显示。
+各工具改位置的环境变量（如 `CODEX_HOME`、`COPILOT_HOME`、`DSH_HOME`）也认。恢复时先回到会话的工作目录；子 agent 的会话恢复它的父会话。会话列表默认只列人参与的对话，子 agent 和脚本跑的会话按 `a` 或 `--kind all` 显示。
 
 Antigravity 以前的来源都用真实会话核对过。从 Gemini CLI 往下的是按各工具的源码或发布包实现的，作者手边没有这些工具的会话，只用虚构的样本测试过；用着发现不对，欢迎提 issue。各来源的解析规则见 [`docs/formats.md`](docs/formats.md)。
 

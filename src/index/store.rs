@@ -411,6 +411,29 @@ impl Store {
         Ok(out)
     }
 
+    /// How many sessions each source has that `list_sessions` would list with these filters,
+    /// whatever their source.
+    pub fn count_sources(&self, filters: &Filters) -> Result<Vec<(String, u64)>> {
+        let filters = Filters {
+            source: None,
+            ..filters.clone()
+        };
+        let default_kind = if filters.session_id.is_some() {
+            "all"
+        } else {
+            "conversation"
+        };
+        let (clause, args) = session_where(&filters, true, default_kind);
+        let sql = format!(
+            "SELECT source, COUNT(DISTINCT session_id) FROM sessions {clause} GROUP BY source"
+        );
+        let mut stmt = self.conn.prepare_cached(&sql)?;
+        let rows = stmt.query_map(rusqlite::params_from_iter(args), |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)? as u64))
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
     /// The files of one session in order (several only for Codex), given any of them.
     pub fn session_files(&self, session: &SessionRow) -> Result<Vec<SessionRow>> {
         let mut stmt = self.conn.prepare_cached(&format!(

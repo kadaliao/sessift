@@ -1,6 +1,7 @@
 //! Read transcript lines back by location. Plain files are read with `pread`; zstd-compressed
-//! ones (Codex compresses old rollouts) are decompressed as a stream up to the last wanted
-//! line, since a single zstd frame cannot be entered in the middle.
+//! ones (Codex compresses old rollouts, DeepSeek Harness writes its logs as zstd frames) are
+//! decompressed as a stream up to the last wanted line, since a zstd frame cannot be entered
+//! in the middle.
 
 use std::fs::File;
 use std::io::{BufRead, BufReader, Read};
@@ -13,7 +14,15 @@ use anyhow::{Context, Result};
 pub const MAX_LINE_BYTES: u32 = 64 * 1024 * 1024;
 
 pub fn is_compressed(path: &Path) -> bool {
-    path.extension().is_some_and(|ext| ext == "zst")
+    path.extension()
+        .is_some_and(|ext| ext == "zst" || ext == "zstd")
+}
+
+/// A compressed log that is still appended to, one zstd frame per write, each frame ending
+/// with a newline (DeepSeek Harness's `.jsonl.zstd`). A crash can leave its last frame torn.
+/// Codex's `.zst` rollouts are compressed once they are finished.
+pub fn is_framed(path: &Path) -> bool {
+    path.extension().is_some_and(|ext| ext == "zstd")
 }
 
 /// Open a transcript for sequential reading, decompressing when needed.

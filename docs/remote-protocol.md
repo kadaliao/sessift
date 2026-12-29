@@ -185,6 +185,19 @@ offset 超过末尾的 `read` 不返回记录，但 `total` 照常给出，可�
 
 `data` 是 base64，原样取自会话记录，服务端不解码也不缩放。超过 24 MiB 的图回 `bad_request`。记录里没有这张图时回 `backend`。0.4.0 及更早的服务端回 `unsupported`，客户端提示更新远端服务。
 
+### `sources`
+
+每个来源有多少个会话，给只列出有会话的来源的筛选用。
+
+参数：`filters`（同 `sessions`，`source` 不起作用）。计数和 `sessions` 用同样的筛选和默认会话类型（`conversation`），一个会话分在几个文件里也只算一个。只返回至少有一个会话的来源，按名字排序。
+
+```json
+{"kind":"sources","filters":{"since_ms":1793000000000}}
+  →  {"kind":"sources","sources":[{"source":"claude","sessions":42},{"source":"codex","sessions":7}]}
+```
+
+0.6.x 及更早的服务端回 `unsupported`，这时客户端列出全部来源。
+
 ## broker 消息（Unix socket，本机）
 
 broker 接受连接后同样先写魔数，帧格式相同，不压缩。只接受同一用户的连接（socket 权限 0600，并校验对端 uid）。

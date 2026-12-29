@@ -335,3 +335,44 @@ async fn image_requests_return_the_record_images() {
         other => panic!("unexpected {other:?}"),
     }
 }
+
+#[tokio::test]
+async fn sources_count_the_sessions_of_each_source() {
+    let mut client = start(backend(0), 4);
+    handshake(&mut client).await;
+    let sources = |id: u64, since_ms: Option<i64>| ClientMsg::Req {
+        id,
+        op: Op::Sources(sessift::model::SourcesRequest {
+            filters: sessift::model::Filters {
+                source: Some("codex".into()),
+                since_ms,
+                ..Default::default()
+            },
+        }),
+    };
+    send(&mut client, &sources(1, None)).await;
+    match recv(&mut client).await {
+        ServerMsg::Ok {
+            id: 1,
+            reply: Reply::Sources { sources },
+            ..
+        } => assert_eq!(
+            sources,
+            vec![sessift::model::SourceCount {
+                source: "claude".into(),
+                sessions: 1
+            }],
+            "the source filter is ignored"
+        ),
+        other => panic!("unexpected {other:?}"),
+    }
+    send(&mut client, &sources(2, Some(T0 + 1))).await;
+    match recv(&mut client).await {
+        ServerMsg::Ok {
+            id: 2,
+            reply: Reply::Sources { sources },
+            ..
+        } => assert!(sources.is_empty(), "{sources:?}"),
+        other => panic!("unexpected {other:?}"),
+    }
+}

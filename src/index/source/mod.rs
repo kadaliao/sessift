@@ -23,6 +23,7 @@ pub mod copilot;
 pub mod crush;
 pub mod cursor;
 pub mod droid;
+pub mod dsh;
 pub mod gemini;
 pub mod goose;
 pub mod grok;
@@ -253,6 +254,7 @@ pub fn parse_jsonl<F: JsonlFormat>(
     state: FileState,
 ) -> Result<Parsed> {
     let compressed = reader::is_compressed(path);
+    let framed = reader::is_framed(path);
     let mut stream = reader::open_stream(path)?;
     if start > 0 {
         let skipped = std::io::copy(
@@ -276,13 +278,19 @@ pub fn parse_jsonl<F: JsonlFormat>(
     let mut line = Vec::with_capacity(64 * 1024);
     loop {
         line.clear();
-        let n = stream.read_until(b'\n', &mut line)?;
+        let n = match stream.read_until(b'\n', &mut line) {
+            Ok(n) => n,
+            // A torn last frame: what came before it stands.
+            Err(_) if framed => break,
+            Err(err) => return Err(err.into()),
+        };
         if n == 0 {
             break;
         }
         // A plain file's unterminated last line may still be being written: leave it for
-        // the next run. Compressed files are finished, so their last line counts.
-        if line.last() != Some(&b'\n') && !compressed {
+        // the next run. Codex's compressed files are finished, so their last line counts;
+        // every frame of a framed log ends with a newline.
+        if line.last() != Some(&b'\n') && (!compressed || framed) {
             break;
         }
         let body = trim_line(&line);
@@ -429,6 +437,7 @@ pub enum Kind {
     Kilo,
     Cline,
     Roo,
+    Dsh,
 }
 
 impl Kind {
@@ -450,6 +459,7 @@ impl Kind {
         Kind::Kilo,
         Kind::Cline,
         Kind::Roo,
+        Kind::Dsh,
     ];
 
     pub fn name(self) -> &'static str {
@@ -471,6 +481,7 @@ impl Kind {
             Kind::Kilo => opencode::KILO_SOURCE,
             Kind::Cline => cline::SOURCE,
             Kind::Roo => roo::SOURCE,
+            Kind::Dsh => dsh::Dsh::SOURCE,
         }
     }
 
@@ -513,6 +524,7 @@ impl Kind {
             Kind::Kilo => opencode::VERSION,
             Kind::Cline => cline::VERSION,
             Kind::Roo => roo::VERSION,
+            Kind::Dsh => dsh::Dsh::VERSION,
         }
     }
 }
@@ -558,6 +570,8 @@ pub struct Roots {
     pub cline_tasks: Vec<std::path::PathBuf>,
     /// Roo Code's globalStorage in each VS Code-family editor, holding `tasks/`.
     pub roo: Vec<std::path::PathBuf>,
+    /// DeepSeek Harness homes (`~/.dsh`), holding `sessions/`.
+    pub dsh: Vec<std::path::PathBuf>,
 }
 
 impl Roots {
@@ -582,6 +596,7 @@ impl Roots {
             cline: vec![cline::sessions_root(home)],
             cline_tasks: cline::task_roots(home),
             roo: roo::default_roots(home),
+            dsh: vec![dsh::default_home(home)],
         }
     }
 
@@ -711,6 +726,12 @@ pub fn discover(roots: &Roots) -> Vec<(Kind, std::path::PathBuf)> {
             .iter()
             .map(|r| (Kind::Roo, r, roo::discover as Walk)),
     );
+    jobs.extend(
+        roots
+            .dsh
+            .iter()
+            .map(|r| (Kind::Dsh, r, dsh::discover as Walk)),
+    );
     let mut found: Vec<_> = jobs
         .par_iter()
         .flat_map_iter(|(kind, root, walk)| {
@@ -783,6 +804,7 @@ pub fn parse_file(
         Kind::Droid => parse_jsonl(&droid::Droid, path, start, prev),
         Kind::Qwen => parse_jsonl(&qwen::Qwen, path, start, prev),
         Kind::Kimi => parse_jsonl(&kimi::Kimi, path, start, prev),
+        Kind::Dsh => parse_jsonl(&dsh::Dsh, path, start, prev),
         Kind::OpenCode
         | Kind::Kilo
         | Kind::Gemini
@@ -823,6 +845,7 @@ pub fn items_of(kind: Kind, line: &[u8]) -> Vec<Item> {
         Kind::Gemini => items_of_line(&gemini::Gemini, line),
         Kind::Qwen => items_of_line(&qwen::Qwen, line),
         Kind::Kimi => items_of_line(&kimi::Kimi, line),
+        Kind::Dsh => items_of_line(&dsh::Dsh, line),
         Kind::OpenCode
         | Kind::Kilo
         | Kind::Cursor
@@ -846,6 +869,7 @@ fn items_of_value(kind: Kind, v: &Value) -> Vec<Item> {
         Kind::Gemini => items_in(&gemini::Gemini, v),
         Kind::Qwen => items_in(&qwen::Qwen, v),
         Kind::Kimi => items_in(&kimi::Kimi, v),
+        Kind::Dsh => items_in(&dsh::Dsh, v),
         Kind::OpenCode
         | Kind::Kilo
         | Kind::Cursor
@@ -973,6 +997,9 @@ pub fn resume_command(
         Kind::Cline => cline::resume_command(session_id, session_kind, cwd, path),
         // Roo Code runs only inside the editor; nothing resumes a task from a shell.
         Kind::Roo => None,
+        // DeepSeek Harness is used through its web page, which has no address for one
+        // session; `dsh headless --session-id` needs a new task to run.
+        Kind::Dsh => None,
     }
 }
 

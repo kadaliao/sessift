@@ -9,7 +9,10 @@ use eframe::egui::{
 use egui_commonmark::CommonMarkCache;
 use egui_phosphor::regular as icon;
 use sessift::config::LOCAL;
-use sessift::model::{Filters, SearchHit, SearchRequest, SessionSummary, SessionsRequest};
+use sessift::model::{
+    Filters, SearchHit, SearchRequest, SessionSummary, SessionsRequest, TimeRange,
+};
+use sessift::timefmt::now_ms;
 use tokio::task::JoinHandle;
 
 use crate::convo::{Convo, Cx, KeyScroll};
@@ -36,6 +39,7 @@ const SOURCES: &[&str] = &[
     "kilo",
     "cline",
     "roo",
+    "dsh",
 ];
 const LIST_PAGE: u32 = 100;
 const SEARCH_LIMIT: u32 = 80;
@@ -107,6 +111,8 @@ struct List {
     offset: u32,
     /// Some machine returned a full page: there may be more.
     more: bool,
+    /// The time filter's bound, fixed when the list starts over so that its pages agree.
+    since_ms: Option<i64>,
     tasks: Vec<JoinHandle<()>>,
 }
 
@@ -124,7 +130,7 @@ struct Shot {
     /// Look for this in the session, and go to its match `find_at` (from 0).
     find: Option<String>,
     find_at: usize,
-    /// Open the first image enlarged, or a sidebar menu (`machine`, `source`, `kind`).
+    /// Open the first image enlarged, or a sidebar menu (`machine`, `source`, `time`, `kind`).
     lightbox: bool,
     menu: Option<String>,
     bench: Option<Bench>,
@@ -181,6 +187,7 @@ pub struct App {
     service: Service,
     machine: Option<String>,
     source: Option<&'static str>,
+    range: TimeRange,
     agents: bool,
     query: String,
     typed_at: Option<Instant>,
@@ -211,6 +218,7 @@ impl App {
             service,
             machine: None,
             source: None,
+            range: TimeRange::All,
             agents: false,
             query: String::new(),
             typed_at: None,
@@ -250,6 +258,7 @@ impl App {
     fn filters(&self) -> Filters {
         Filters {
             source: self.source.map(str::to_string),
+            since_ms: self.list.since_ms,
             kind: Some(if self.agents { "all" } else { "conversation" }.into()),
             ..Filters::default()
         }
@@ -267,6 +276,7 @@ impl App {
             generation,
             query: query.clone(),
             pending: machines.len(),
+            since_ms: self.range.since_ms(now_ms()),
             ..List::default()
         };
         self.selected = None;
@@ -578,8 +588,9 @@ impl App {
                     }
                 }
                 ui.add_space(6.0);
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 2.0;
+                // Four menus fit a wide sidebar; a narrow one wraps them.
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing = vec2(2.0, 2.0);
                     let mut changed = false;
                     let mut machines = vec![(None, "全部机器".to_string())];
                     for m in self.service.machines() {
@@ -604,6 +615,12 @@ impl App {
                     );
                     let label = self.source.map_or("全部来源", style::source_name);
                     changed |= mac::pull_down(ui, "source", label, &mut self.source, &sources);
+                    let ranges: Vec<_> = TimeRange::CHOICES
+                        .iter()
+                        .map(|r| (*r, r.label().to_string()))
+                        .collect();
+                    let label = self.range.label();
+                    changed |= mac::pull_down(ui, "time", label, &mut self.range, &ranges);
                     let kinds = [
                         (false, "只看对话".to_string()),
                         (true, "包括子 agent".to_string()),
@@ -849,15 +866,13 @@ impl eframe::App for App {
         }
         self.shortcuts(ctx);
         let frame_time = self.frame_time.take();
-        if let Some(rec) = &mut self.rec {
-            if let (Some((load, at)), Some(convo)) = (self.rec_load, &self.convo)
-                && convo.load == load
-                && !convo.loading
-            {
-                rec.loaded(convo.records.len(), at.elapsed().as_secs_f32());
-                self.rec_load = None;
-            }
-            rec.after(ctx, frame_time);
+        if let Some(rec) = &mut self.rec
+            && let (Some((load, at)), Some(convo)) = (self.rec_load, &self.convo)
+            && convo.load == load
+            && !convo.loading
+        {
+            rec.loaded(convo.records.len(), at.elapsed().as_secs_f32());
+            self.rec_load = None;
         }
         self.screenshot(ctx, frame_time);
     }
@@ -872,6 +887,10 @@ impl eframe::App for App {
         let started = Instant::now();
         self.draw(ui);
         self.frame_time = Some(started.elapsed());
+        // After drawing, when the frame's cursor is known (`logic` runs before `ui`).
+        if let Some(rec) = &mut self.rec {
+            rec.after(ui.ctx(), self.frame_time);
+        }
     }
 }
 

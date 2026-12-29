@@ -299,7 +299,8 @@ pub fn pull_down<T: PartialEq + Clone>(
     let galley = ui
         .painter()
         .layout_no_wrap(text, FontId::proportional(12.0), p.text);
-    let size = galley.size() + vec2(14.0, 8.0);
+    // Snug, so that four fit across the sidebar at its usual width.
+    let size = galley.size() + vec2(10.0, 8.0);
     let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
     let response = ui.interact(rect, egui::Id::new(("pull_down", key)), Sense::click());
     // Development screenshots can ask for a menu to be open (SESSIFT_GUI_MENU).
@@ -317,7 +318,7 @@ pub fn pull_down<T: PartialEq + Clone>(
     };
     ui.painter().rect_filled(rect, CornerRadius::same(5), fill);
     ui.painter()
-        .galley(rect.min + vec2(7.0, 4.0), galley, p.text);
+        .galley(rect.min + vec2(5.0, 4.0), galley, p.text);
     let mut changed = false;
     let width = options
         .iter()

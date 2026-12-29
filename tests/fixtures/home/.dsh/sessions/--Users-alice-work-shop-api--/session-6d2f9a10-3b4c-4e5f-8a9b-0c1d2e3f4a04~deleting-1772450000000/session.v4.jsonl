@@ -1,0 +1,2 @@
+{"type":"session","version":4,"id":"session-6d2f9a10-3b4c-4e5f-8a9b-0c1d2e3f4a04","createdAt":1772442300000,"cwd":"/Users/alice/work/shop-api","isSeeded":false,"delegationDepth":0,"agentPreset":"standard"}
+{"type":"user/message","seq":0,"time":1772442300000,"data":{"id":"m0","role":"user","content":[{"type":"text","text":"正在删除的会话不该被读到"}],"source":{"kind":"user"}},"surfaceOp":"append"}

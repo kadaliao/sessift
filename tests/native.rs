@@ -129,6 +129,7 @@ fn chinese_word_mid_sentence_is_found_and_shown_in_place() {
         "kilo",
         "cline",
         "roo",
+        "dsh",
     ] {
         let hit = hits
             .iter()
@@ -293,7 +294,7 @@ fn appended_rewritten_and_deleted_transcripts_are_picked_up() {
 fn rebuild_starts_from_scratch() {
     let env = env();
     let first = env.index.refresh(&Options::default()).unwrap().unwrap();
-    assert_eq!(first.files_parsed, 44);
+    assert_eq!(first.files_parsed, 49);
     let again = env
         .index
         .refresh(&Options {
@@ -303,7 +304,7 @@ fn rebuild_starts_from_scratch() {
         .unwrap()
         .unwrap();
     assert!(again.rebuilt);
-    assert_eq!(again.files_parsed, 44);
+    assert_eq!(again.files_parsed, 49);
     assert!(!search(&env.index, "回滚").is_empty());
 }
 
@@ -1761,4 +1762,156 @@ fn roo_tasks_take_titles_and_directories_from_their_history_items() {
         .unwrap();
     assert_eq!(main.title.as_deref(), Some("Node 22 升级评估"));
     assert_eq!(main.message_count, Some(3));
+}
+
+const DSH_MAIN: &str = "session-6d2f9a10-3b4c-4e5f-8a9b-0c1d2e3f4a01";
+const DSH_SIDE: &str = "session-6d2f9a10-3b4c-4e5f-8a9b-0c1d2e3f4a02";
+
+#[test]
+fn dsh_sessions_from_zstd_frames_and_plain_logs() {
+    let env = env();
+    let sessions = sessions_of(&env.index, "dsh");
+    assert_eq!(sessions.len(), 5, "{sessions:#?}");
+    let main = sessions.iter().find(|s| s.session_id == DSH_MAIN).unwrap();
+    assert_eq!(main.title.as_deref(), Some("orders 索引迁移上线检查"));
+    assert_eq!(main.project, "shop-api");
+    assert_eq!(main.kind.as_deref(), Some("main"));
+    assert_eq!(
+        main.message_count,
+        Some(7),
+        "3 user and 4 assistant messages"
+    );
+    assert_eq!(
+        main.resume_cmd, None,
+        "nothing reopens a session from a shell"
+    );
+    let side = sessions.iter().find(|s| s.session_id == DSH_SIDE).unwrap();
+    assert_eq!(side.kind.as_deref(), Some("fork"));
+    assert_eq!(side.message_count, Some(2), "the copied history is skipped");
+    assert!(
+        sessions
+            .iter()
+            .any(|s| s.kind.as_deref() == Some("subagent"))
+    );
+    let dsh_hits = |query: &str| {
+        search(&env.index, query)
+            .into_iter()
+            .filter(|h| h.source == "dsh")
+            .count()
+    };
+    assert_eq!(dsh_hits("回滚还来得及"), 1, "no copy from the side chat");
+    assert_eq!(
+        dsh_hits("旧版本的日志"),
+        0,
+        "older generations are not read"
+    );
+    assert_eq!(dsh_hits("正在删除的会话"), 0, "nor sessions being deleted");
+
+    // A session another one relayed its task to (a ticket) is an agent's, under that one.
+    let ticket = sessions
+        .iter()
+        .find(|s| s.session_id == "ticket-k7m2p9q4x")
+        .unwrap();
+    assert_eq!(ticket.kind.as_deref(), Some("subagent"));
+    assert_eq!(ticket.title.as_deref(), Some("慢查询日志核对"));
+    assert_eq!(ticket.message_count, Some(4), "both relayed messages count");
+    assert_eq!(dsh_hits("超过 200ms 的列出来"), 1, "its task is kept");
+    assert_eq!(dsh_hits("批量对账"), 1);
+    assert_eq!(dsh_hits("Bot message from"), 0, "who sent it is left out");
+    let page = env
+        .index
+        .read(&ReadRequest::new("ticket-k7m2p9q4x"))
+        .unwrap();
+    assert_eq!(page.records[0].role, "user");
+    assert!(page.records[0].text.starts_with("核对 orders 表"));
+    // A scheduled prompt reads as the person's.
+    let scheduled = sessions
+        .iter()
+        .find(|s| s.session_id.ends_with("4a05"))
+        .unwrap();
+    assert_eq!(scheduled.kind.as_deref(), Some("main"));
+    assert_eq!(scheduled.message_count, Some(2));
+    assert_eq!(
+        scheduled.title.as_deref(),
+        Some("汇总昨天 orders 服务的报错，按接口分组")
+    );
+
+    // One more frame: the log is read again (a compressed log is never continued).
+    let log = env
+        .home
+        .join(".dsh/sessions/--Users-alice-work-shop-api--")
+        .join(DSH_MAIN)
+        .join("session.v4.jsonl.zstd");
+    let row = r#"{"type":"user/message","seq":99,"time":1772442200000,"data":{"id":"m99","role":"user","content":[{"type":"text","text":"zebrafish 表也要加索引吗"}],"source":{"kind":"user"}},"surfaceOp":"append"}"#;
+    let mut bytes = std::fs::read(&log).unwrap();
+    bytes.extend(zstd::encode_all(format!("{row}\n").as_bytes(), 3).unwrap());
+    std::fs::write(&log, bytes).unwrap();
+    let report = env.index.refresh(&Options::default()).unwrap().unwrap();
+    assert_eq!(report.files_parsed, 1, "{report:?}");
+    let hits = search(&env.index, "zebrafish");
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].source, "dsh");
+    assert_eq!(hits[0].title.as_deref(), Some("orders 索引迁移上线检查"));
+    assert_eq!(
+        dsh_hits("回滚还来得及"),
+        1,
+        "no duplicates after reading again"
+    );
+}
+
+#[test]
+fn source_counts_match_the_session_lists() {
+    use sessift::model::SourcesRequest;
+    let env = env();
+    let counts = |filters: Filters| -> Vec<(String, u32)> {
+        env.index
+            .sources(&SourcesRequest { filters })
+            .unwrap()
+            .into_iter()
+            .map(|c| (c.source, c.sessions))
+            .collect()
+    };
+    let listed = |source: &str, kind: Option<&str>| {
+        env.index
+            .sessions(&SessionsRequest {
+                limit: 200,
+                filters: Filters {
+                    source: Some(source.into()),
+                    kind: kind.map(Into::into),
+                    ..Filters::default()
+                },
+                ..SessionsRequest::default()
+            })
+            .unwrap()
+            .len() as u32
+    };
+    // Conversations by default, as the session list; a source filter is ignored.
+    let conversations = counts(Filters {
+        source: Some("claude".into()),
+        ..Filters::default()
+    });
+    assert!(conversations.len() > 10, "{conversations:?}");
+    for (source, n) in &conversations {
+        assert_eq!(*n, listed(source, None), "{source}");
+    }
+    let dsh = |c: &[(String, u32)]| c.iter().find(|(s, _)| s == "dsh").map(|(_, n)| *n);
+    assert_eq!(
+        dsh(&conversations),
+        Some(3),
+        "the main session, the side chat and the scheduled one"
+    );
+    let all = counts(Filters {
+        kind: Some("all".into()),
+        ..Filters::default()
+    });
+    assert_eq!(dsh(&all), Some(5), "and the subagent and the ticket");
+    for (source, n) in &all {
+        assert_eq!(*n, listed(source, Some("all")), "{source}");
+    }
+    // A time range leaves out the sources with nothing in it.
+    let none = counts(Filters {
+        since_ms: Some(i64::MAX / 2),
+        ..Filters::default()
+    });
+    assert!(none.is_empty(), "{none:?}");
 }

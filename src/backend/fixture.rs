@@ -12,7 +12,7 @@ use serde::Deserialize;
 
 use crate::model::{
     BackendInfo, ContextRequest, Filters, ImageData, ImageRequest, Page, ReadRequest, RecordView,
-    SearchHit, SearchRequest, SessionSummary, SessionsRequest,
+    SearchHit, SearchRequest, SessionSummary, SessionsRequest, SourceCount, SourcesRequest,
 };
 use crate::text;
 
@@ -119,6 +119,28 @@ impl FixtureBackend {
         });
         hits.truncate(req.limit as usize);
         Ok(hits)
+    }
+
+    pub async fn sources(&self, req: &SourcesRequest) -> Result<Vec<SourceCount>> {
+        self.pause().await;
+        let filters = Filters {
+            source: None,
+            ..req.filters.clone()
+        };
+        let mut counts: Vec<SourceCount> = Vec::new();
+        for s in &self.data.sessions {
+            if !session_matches(s, &filters) || !in_range(s.last_ms, &filters) {
+                continue;
+            }
+            match counts.iter_mut().find(|c| c.source == s.source) {
+                Some(c) => c.sessions += 1,
+                None => counts.push(SourceCount {
+                    source: s.source.clone(),
+                    sessions: 1,
+                }),
+            }
+        }
+        Ok(counts)
     }
 
     pub async fn sessions(&self, req: &SessionsRequest) -> Result<Vec<SessionSummary>> {

@@ -45,46 +45,8 @@ pub enum Focus {
     List,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Range {
-    All,
-    Day,
-    Week,
-    Month,
-    Quarter,
-}
-
-impl Range {
-    pub const CHOICES: [Range; 5] = [
-        Range::All,
-        Range::Day,
-        Range::Week,
-        Range::Month,
-        Range::Quarter,
-    ];
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Range::All => "全部时间",
-            Range::Day => "24 小时",
-            Range::Week => "7 天",
-            Range::Month => "30 天",
-            Range::Quarter => "90 天",
-        }
-    }
-
-    fn since_ms(self) -> Option<i64> {
-        let day = 86_400_000;
-        let days = match self {
-            Range::All => return None,
-            Range::Day => 1,
-            Range::Week => 7,
-            Range::Month => 30,
-            Range::Quarter => 90,
-        };
-        Some(now_ms() - days * day)
-    }
-}
+/// The time filter: the shared choices of the terminal UI and the desktop app.
+pub use crate::model::TimeRange as Range;
 
 /// A filter on the status line. Its letter works in the list, Alt plus the letter anywhere.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -580,7 +542,7 @@ impl App {
             .collect();
         let filters = Filters {
             source: self.source.clone(),
-            since_ms: self.range.since_ms(),
+            since_ms: self.range.since_ms(now_ms()),
             kind: self.all_kinds.then(|| "all".to_string()),
             ..Filters::default()
         };

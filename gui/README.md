@@ -13,6 +13,7 @@ sessift 的桌面窗口（[egui](https://github.com/emilk/egui) / eframe），�
 | `thread.rs` | 把记录分成块：一条消息一块，连续的工具调用和输出合成一块，输出按工具名配对到最早一个还没配上的调用 |
 | `marks.rs` | 高亮搜索的词：文字照常画完，再到绘制列表里按字形找匹配的位置，在字的后面加底色。普通文本、Markdown、代码框都走这一条路；要滚动到的那一处在哪里，也是这样得到的 |
 | `images.rs` | 图片按需取回、缩略图、放大查看 |
+| `zoom.rs` | 放大后的缩放和平移：先适合窗口（不超过实际大小），以指针或双击处为中心缩放，最多 8 倍；比窗口大时边缘不离开窗口 |
 | `mac.rs` | macOS 的样子：浅色和深色的系统配色、字号，egui 没有原生样式的控件（工具栏图标按钮、下拉菜单按钮、菜单项、分段控件、搜索框、拖动窗口的区域） |
 | `fonts.rs` | 系统字体：SF Pro（可变字体，中粗体用 `wght` 590）、苹方（常规和中粗体两个字形）、SF Mono，加上 Phosphor 图标；用 mmap 读，不拷贝 |
 | `style.rs` | 来源名称和颜色、时间格式 |
@@ -30,7 +31,7 @@ sessift 的桌面窗口（[egui](https://github.com/emilk/egui) / eframe），�
 | `SESSIFT_GUI_END=1` | 跳到末尾 |
 | `SESSIFT_GUI_FIND=<词>` | 在会话里查找这个词，停在第一处；`SESSIFT_GUI_FIND_AT=<n>` 停在第 n 处（从 0 开始） |
 | `SESSIFT_GUI_LIGHTBOX=1` | 放大第一张取回的图片 |
-| `SESSIFT_GUI_MENU=machine` / `source` / `kind` | 打开侧栏的一个下拉菜单 |
+| `SESSIFT_GUI_MENU=machine` / `source` / `time` / `kind` | 打开侧栏的一个下拉菜单 |
 | `SESSIFT_GUI_BENCH=1` | 每帧往下翻一页直到底，在标准错误输出每帧耗时的中位数、p95 和最大值 |
 | `SESSIFT_GUI_THEME=dark` / `light` | 固定深色或浅色（窗口外观一起切换） |
 | `SESSIFT_GUI_HOLD=<秒>` | 截图后再停这么久，并在标准错误输出窗口位置 |
@@ -47,7 +48,7 @@ sips --resampleWidth 1600 docs/images/gui.png   # README 里的截图是这样�
 
 ### 录操作视频
 
-`SESSIFT_GUI_RECORD=<out.mp4>` 加 `SESSIFT_GUI_SCRIPT=<脚本>` 时，窗口按脚本移动指针、点击、滚动、按键、打字（`record.rs` 开头有脚本格式），把每一帧画面按真实的快慢交给 ffmpeg 录成 60 帧的视频：哪一帧慢了，视频里就停在那里。旁边写一个同名的 `.json`，记着每帧的指针位置和指针样式（视频里没有指针，要自己画）、每帧界面代码的耗时、每次打开会话用了多久。窗口和截图模式一样置顶、不抢键盘鼠标；侧栏不用系统材质，由 egui 自己涂色。`SESSIFT_GUI_SIZE=1280x760` 指定窗口大小（点）。产品介绍视频就是这样录的。
+`SESSIFT_GUI_RECORD=<out.mp4>` 加 `SESSIFT_GUI_SCRIPT=<脚本>` 时，窗口按脚本移动指针、点击、拖动、滚动、双指捏合、按键、打字（`record.rs` 开头有脚本格式），把每一帧画面按真实的快慢交给 ffmpeg 录成 60 帧的视频：哪一帧慢了，视频里就停在那里。旁边写一个同名的 `.json`，记着每帧的指针位置和指针样式（视频里没有指针，要自己画）、每帧界面代码的耗时、每次打开会话用了多久。窗口和截图模式一样置顶、不抢键盘鼠标；侧栏不用系统材质，由 egui 自己涂色。`SESSIFT_GUI_SIZE=1280x760` 指定窗口大小（点）。产品介绍视频就是这样录的。
 
 测性能要用 release 编译。2026-12 在一个 432MB、2700 条记录、600 多张图的真实会话上：打开 0.3～0.6 秒；工具折叠时翻页每帧中位数 0.7ms、p95 3.5ms；全部展开时 2.0ms、6.7ms。
 

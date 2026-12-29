@@ -22,6 +22,7 @@ pub fn source_name(source: &str) -> &'static str {
         "kilo" => "Kilo Code",
         "cline" => "Cline",
         "roo" => "Roo Code",
+        "dsh" => "DeepSeek Harness",
         _ => "Agent",
     }
 }
@@ -45,6 +46,7 @@ pub fn source_color(source: &str) -> Color32 {
         "kilo" => Color32::from_rgb(0xEA, 0xB3, 0x08),
         "cline" => Color32::from_rgb(0x14, 0xB8, 0xA6),
         "roo" => Color32::from_rgb(0xBE, 0x18, 0x5D),
+        "dsh" => Color32::from_rgb(0x4D, 0x6B, 0xFE),
         _ => Color32::GRAY,
     }
 }

@@ -52,6 +52,50 @@ pub struct Filters {
 /// Kinds in the `conversation` group; sessions without a kind count as `main`.
 pub const CONVERSATION_KINDS: &[&str] = &["main", "fork", "background"];
 
+/// How far back the interactive views look: the time filter of the terminal UI and the
+/// desktop app. It becomes `Filters::since_ms`, a session's last activity.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum TimeRange {
+    #[default]
+    All,
+    Day,
+    Week,
+    Month,
+    Quarter,
+}
+
+impl TimeRange {
+    pub const CHOICES: [TimeRange; 5] = [
+        TimeRange::All,
+        TimeRange::Day,
+        TimeRange::Week,
+        TimeRange::Month,
+        TimeRange::Quarter,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            TimeRange::All => "全部时间",
+            TimeRange::Day => "24 小时",
+            TimeRange::Week => "7 天",
+            TimeRange::Month => "30 天",
+            TimeRange::Quarter => "90 天",
+        }
+    }
+
+    /// The earliest last activity it lets through, counted back from `now_ms`.
+    pub fn since_ms(self, now_ms: i64) -> Option<i64> {
+        let days = match self {
+            TimeRange::All => return None,
+            TimeRange::Day => 1,
+            TimeRange::Week => 7,
+            TimeRange::Month => 30,
+            TimeRange::Quarter => 90,
+        };
+        Some(now_ms - days * 86_400_000)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SearchRequest {
     pub query: String,
@@ -103,6 +147,21 @@ pub struct SessionsRequest {
     /// make up much of each row on a slow link.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub brief: bool,
+}
+
+/// How many sessions each source has, for a filter that lists only the sources with any.
+/// `filters.source` is ignored; the kind defaults to `conversation`, as session lists.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct SourcesRequest {
+    #[serde(default)]
+    pub filters: Filters,
+}
+
+/// A source with sessions matching a `SourcesRequest`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SourceCount {
+    pub source: String,
+    pub sessions: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -331,6 +390,12 @@ impl SessionsRequest {
         if self.offset > 10_000 {
             return Err("offset must be at most 10000".into());
         }
+        self.filters.validate()
+    }
+}
+
+impl SourcesRequest {
+    pub fn validate(&self) -> Result<(), String> {
         self.filters.validate()
     }
 }

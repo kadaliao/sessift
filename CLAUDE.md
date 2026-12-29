@@ -1,6 +1,6 @@
 # sessift
 
-搜索、浏览、恢复 AI 编程助手会话（Claude Code、Codex、Pi、OpenCode、Grok、Antigravity 等 17 种）的命令行工具，覆盖本机和其他机器。机器之间不同步数据：查询时到各台机器现场查，只传结果。起因是 memex 在多机场景下太慢，见 `docs/plan.md` 的"背景"一节。
+搜索、浏览、恢复 AI 编程助手会话（Claude Code、Codex、Pi、OpenCode、Grok、Antigravity、DeepSeek Harness 等 18 种）的命令行工具，覆盖本机和其他机器。机器之间不同步数据：查询时到各台机器现场查，只传结果。起因是 memex 在多机场景下太慢，见 `docs/plan.md` 的"背景"一节。
 
 ## 当前状态（2026-12-10）
 
@@ -20,6 +20,12 @@
 - 2026-12-11 v0.6.1：会话标题也能搜，标题里有全部的词就算命中，见 `docs/plan.md` 的"阶段 8"。两台机器的 App 都要换成这一版，App 搜本机时才用得上。
 - 2026-12-11 v0.6.2：App 里放大图片后，方向键换会话里的上一张、下一张（原来会切到别的会话），下方显示第几张、可以点前后箭头。只改了 App，远端服务不用更新。
 - 2026-12-14 v0.6.3：App 里高亮搜到的词（⌘F 会话内查找，左侧搜索框的词也标），查找按每一处算、直接滚到那个词，折叠的工具调用和没显示出来的长输出会自动展开。实现在 `gui/src/marks.rs`。只改了 App，远端服务不用更新。
+- 2026-12-29 手机版（`mobile/`，Go + MyGo，iOS 和 Android）：App 直接 SSH 到各台电脑运行 `sessift serve --stdio`，服务端没改。在两个平台的模拟器上验证过，2026-12-30 用开发签名装到了真 iPhone，经局域网连 mm 用过。还没上架。见 `docs/plan.md` 的"阶段 9"和 `mobile/README.md`。
+- 2026-12-30 v0.7.0：
+  - 新增来源 DeepSeek Harness（`dsh`，`~/.dsh/sessions`，多个 zstd 帧接成的 `.jsonl.zstd`），按源码和仓库里的会话快照实现，后来用本机约 600 个真实会话核对过（ticket 算子 agent、定时提示算用户消息）；没有恢复命令。见 `docs/plan.md` 阶段 9 之后的小节。
+  - 桌面 App 和手机版加了时间筛选（命令行、终端界面原来就有，档位共用 `model::TimeRange`）；桌面 App 放大图片后可以缩放、平移（`gui/src/zoom.rs`）。
+  - 协议加了只读操作 `sources`（每个来源的会话数），手机版的来源筛选只列出有会话的来源。手机版看图可以左右滑。
+  - 服务端也要更新才能查到远端的 dsh 会话、给手机版统计来源。
 - **待用户决定**：向量检索做不做（评测里换了说法的 7 条查询全部找不到，其余已全部进前 10）；要不要在索引时屏蔽明文密钥。
 - 代码在 GitHub：https://github.com/kadaliao/sessift （公开仓库，文档和示例里不要出现私人环境信息和真实会话内容）。
 
@@ -62,12 +68,14 @@
 | `scripts/bench.py` | 命令行延迟基准；装了 memex 时同时测它作对照 |
 | `scripts/eval.py` | 搜索质量评测，数据在 `~/.sessift/eval/`（真实内容，不进仓库） |
 | `gui/` | 桌面窗口 `sessift-gui`（egui 0.35，workspace 里的第二个 crate）：macOS 原生的样子，会话列表和搜索、长会话虚拟滚动、工具调用折叠、显示图片。结构、开发用截图和性能测量见 `gui/README.md` |
+| `mobile/` | 手机版（Go + MyGo，iOS 和 Android）：用 Go 写的协议客户端（`internal/wire`）和 SSH 连接（`internal/remote`），界面在 `internal/view`，`cmd/devserver` 在本机扮演两台机器给模拟器连。开发方法和坑见 `mobile/README.md` |
 | `scripts/screenshots/` | README 的 GIF：`demo.py` 造虚构会话，`record.py` 在独立 tmux 里操作真实界面（还有一个假 HOME 里的 herdr），每按一次键截一帧，`gif.py` 用 Playwright 渲染、窗口下方画出按键，ffmpeg 合成 GIF，`term.py` 是共用的 ANSI 转 HTML，`run.sh` 串起来；`gui_demo.py` 给桌面窗口的截图加带图片的虚构会话，`gui_shot.sh` 按窗口号截桌面窗口（不抢焦点） |
 
 ## 常用命令
 
 ```sh
 cargo fmt --all --check && cargo clippy --workspace --all-targets && cargo test --workspace   # 提交前必须全部通过（含 gui/）
+(cd mobile && test -z "$(gofmt -l .)" && go vet ./... && go tool mygo vet && go test ./...)   # 改了 mobile/ 时；测试要用 cargo build 出来的 sessift
 cargo build --release
 install -m 755 target/release/sessift ~/.local/bin/sessift      # 本机安装
 sessift remote install mm                                       # 更新 mm 上的远端服务（改了协议或后端必须做）
@@ -88,9 +96,9 @@ scripts/eval.py --sessift target/release/sessift --compare defaults   # 搜索�
 ## 约定
 
 - 文档、界面文案和提交说明都用中文。
-- 协议要向前兼容：新字段加 `#[serde(default)]`；新增的通知类消息，旧端收到会忽略；新增操作，旧端回 `unsupported`，客户端要能降级（参考 `context` 的处理）。
+- 协议要向前兼容（手机版 `mobile/internal/wire` 是 Go 写的另一个客户端，协议改了它也要跟上）：新字段加 `#[serde(default)]`；新增的通知类消息，旧端收到会忽略；新增操作，旧端回 `unsupported`，客户端要能降级（参考 `context` 的处理）。
 - 所有远程操作都是只读的，所以 broker 可以换连接重试。新增有副作用的操作时要重新考虑这一点。
-- 加新来源要改的地方：`src/index/source/<来源>.rs` 和 `mod.rs` 里 `Kind` 的各处（`ALL`、名字、版本、`is_jsonl`/`is_database`、`Roots`、发现、解析、读回、恢复命令）；旁边的文件改了也要重读的，在 `ingest.rs` 的 `scan` 里算上；`cli.rs` 的 `--source` 说明和 `CURRENT_SESSION_VARS`（`tests/cli.rs` 清掉同样的变量）；`tui/theme.rs` 和 `gui/src/style.rs` 的颜色、名字，`gui/src/app.rs` 的 `SOURCES`；样本和 `tests/native.rs`、`tests/cli.rs` 里的数目；`docs/formats.md`、README 的来源表、`skills/sessift/SKILL.md`。
+- 加新来源要改的地方：`src/index/source/<来源>.rs` 和 `mod.rs` 里 `Kind` 的各处（`ALL`、名字、版本、`is_jsonl`/`is_database`、`Roots`、发现、解析、读回、恢复命令）；旁边的文件改了也要重读的，在 `ingest.rs` 的 `scan` 里算上；`cli.rs` 的 `--source` 说明和 `CURRENT_SESSION_VARS`（`tests/cli.rs` 清掉同样的变量）；`tui/theme.rs` 和 `gui/src/style.rs` 的颜色、名字，`gui/src/app.rs` 的 `SOURCES`，`mobile/internal/view/style.go` 的 `Sources`、名字和颜色；样本和 `tests/native.rs`、`tests/cli.rs` 里的数目；`docs/formats.md`、README 的来源表、`skills/sessift/SKILL.md`。
 
 ## 环境
 

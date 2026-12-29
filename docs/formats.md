@@ -1,6 +1,6 @@
 # 会话记录格式
 
-各来源的格式要点和解析规则，是 `src/index/source/` 的依据。2026-10 在作者的机器上用真实文件核对：Claude Code 2.1.31x、codex-cli 0.164、Pi 1.4、OpenCode 1.19、Grok Build 1.0.62；2026-12 加了 Antigravity CLI 1.5.27。之后加的 Gemini CLI 到 Roo Code 是按各自的源码或发布包整理的，作者没有这些工具的会话，没有用真实文件核对过，各节开头写明了对照的版本。测试样本在 `tests/fixtures/`，内容全部虚构。
+各来源的格式要点和解析规则，是 `src/index/source/` 的依据。2026-10 在作者的机器上用真实文件核对：Claude Code 2.1.31x、codex-cli 0.164、Pi 1.4、OpenCode 1.19、Grok Build 1.0.62；2026-12 加了 Antigravity CLI 1.5.27。之后加的 Gemini CLI 到 Roo Code，以及 DeepSeek Harness，是按各自的源码或发布包整理的，作者没有这些工具的会话，没有用真实文件核对过，各节开头写明了对照的版本。测试样本在 `tests/fixtures/`，内容全部虚构。
 
 ## 共同约定
 
@@ -8,7 +8,7 @@
 - **记录的位置**：JSONL 来源用"行首字节偏移 + 行长 + 行内序号"，压缩文件按解压后的偏移算。OpenCode 用"part 在会话中的序号 + 子序号"（工具 part 的调用是 0，结果是 1）。
 - **记录 ID**：`<会话键>-<偏移>-<序号>`，只要原文件不被改写就保持稳定。
 - **解析约定**：一行产生哪些记录、文字是什么，只能取决于这一行本身。跨行状态只能用来补元数据（工具名、标题、cwd），或者整行跳过。读回记录时，单独重新解析那一行，按序号取对应的记录。测试会对每个样本核对这一点。
-- **未写完的末行**：普通文件里没有换行结尾的最后一行可能还在写，留到下次再解析。压缩文件已经写完，末行照常解析。中间有坏行就跳过并计数。
+- **未写完的末行**：普通文件里没有换行结尾的最后一行可能还在写，留到下次再解析。Codex 的压缩文件已经写完，末行照常解析。DeepSeek Harness 的 `.jsonl.zstd` 一直在追加，每次追加一个以换行结尾的 zstd 帧，所以没有换行结尾的末行和解不开的残帧都留到下次。中间有坏行就跳过并计数。
 - **图片**：图片和 base64 数据永远不进索引。Claude 的工具输出里图片占原始字节的 35%，Codex 占 53%，Pi 占 78%，Grok 的对话记录里占 57%。
 - **读回图片**：解析一行时，记录除了文字还带上这一行里图片数据的位置（JSON pointer），只在读回时用，索引的内容不变，所以不用升解析器版本。数据可以是 `data:<类型>;base64,…` 的 URL，也可以是裸 base64（类型按开头几个字节判断：PNG、JPEG、GIF、WebP），取不出来的图片丢掉。各来源的位置：
 
@@ -29,6 +29,7 @@
   | Goose、Crush | 用户消息、工具结果 | 数据库里那条消息的内容，按消息的行号读回 |
   | Cline、Roo Code | 用户消息、工具结果 | 相对于消息的 `/content/<i>/…`，见各自一节 |
   | Cursor、Kimi Code、Kilo Code | — | 暂不支持 |
+  | DeepSeek Harness | — | 暂不支持（图片存成附件，日志里只有附件 id） |
 - **标题**：用户起的名字优先，其次是 agent 自己生成的标题（会概括会话，比第一句话短，也更好分辨），都没有时取第一条真正的用户消息。压成一行，最多 80 字。各来源的规则见下文。
 - **消息数**：用户消息加助手消息的条数。
 
@@ -858,6 +859,33 @@ Roo Code 是 Cline 的分支，只有 VS Code 扩展（`RooVeterinaryInc.roo-cli
 - **恢复**：没有恢复命令，Roo Code 只能在编辑器里打开任务。选中时给出 `sessift read <id> -m <机器> --path <文件>`。
 - **当前会话**：Roo 没有把任务 id 交给它运行的命令（源码里相关的环境变量只有 `ROO_CLI_RUNTIME`，是 Roo 自己读的开关），排除不了当前会话。
 - **增量**：两个文件都用"先写临时文件再改名"整个重写，文件一变就整个重新解析，记录全部替换。判断变化时把 `history_item.json` 的修改时间也算上，只有它变了（改名、状态变化）也重新解析。
+
+## DeepSeek Harness（dsh）
+
+DeepSeek 的开源 agent 框架，主界面是网页（`dsh web`），也有桌面 App 和 `dsh headless`。规则对照源码核对：deepseek-ai/deepseek-harness 提交 c66d095（2026-12-29，开发者预览），会话格式第 4 代。仓库 `snapshots/` 里的会话快照用来核对过事件的样子；2026-12-30 又用一台机器上约 600 个真实会话（第 0、3、4 代都有）核对过，下面的 ticket、定时提示和转发消息的前缀是那时发现的。
+
+- **位置**：`$DSH_HOME/sessions`，默认 `~/.dsh/sessions`（随附的组合包都把会话写在这里；用户自己的配置改了 `root` 的找不到）。
+  - 每个会话一个目录：`<项目>/<会话目录>/`。项目目录是 cwd 把 `/` 换成 `-`、两头加 `--`（`--Users-alice-work-shop-api--`），没有 cwd 的在 `_no-cwd/`。会话目录是会话 id，`A-Z a-z 0-9 . _ -` 以外的字符写成 `~XXXX`（UTF-16 码元）。id 有 `session-<UUID>`、`ticket-<9 位>`、`import-<UUID>`，早期的是不带前缀的 UUID。
+  - 目录里每一代格式一个文件：`session.jsonl.zstd`（第 0 代）、`session.v1.jsonl.zstd`、`session.v2…`，不压缩时没有 `.zstd`。dsh 只读编号最大的那个，旧的是升级时留下的，不读。
+  - 名字里有 `~deleting-` 的目录是删到一半的会话，跳过。`session.lock` 不读。
+- **压缩**：默认压缩。文件由多个 zstd 帧接成：第一帧只有头一行，之后每次追加一帧，每帧以换行结尾。崩溃可能留下写了一半的最后一帧，解析到那里为止。
+- **头一行**：`{"type":"session","version":4,"id":…,"createdAt":<毫秒>,"cwd":…,"parentSession":…,"isSeeded":…,"origin":…,"agentPreset":…}`。
+  - 会话 ID 取 `id`（`session-<UUID>`），没有头时取目录名。
+  - `origin`：`subagent` 是子 agent，种类 `subagent`；`side`（旁支对话）和 `rewind`（回退后接着聊）种类是 `fork`；没有 `origin` 但 `isSeeded` 为真的（从某一处分出去的会话）也是 `fork`；其余 `main`。父会话取 `parentSession`。
+- **继承的历史**：`isSeeded` 为真的会话，开头是从父会话复制来的事件，到最后一个 `{"type":"session/end-seed","data":{"inherited":true}}` 为止（分出去的会话再分，前面还会有祖先的标记，所以要找最后一个）。开始解析前先读一遍文件找到这个标记的 `seq`，`seq` 不超过它的事件都跳过。标记还没写出来时，读到的全算继承的。
+- **事件**：头之后每行一个事件，`{"type":…,"seq":…,"time":<毫秒>,"data":{…}}`，时间取 `time`。
+  - `user/message`：`data` 是消息，`source.kind` 区分来源。`user` 是人说的话，`schedule` 是定时任务按时发出的提示（人事先写好的），都记成用户记录。`agent-message` 是别的 agent 发来的（`form` 是 `relay` 时带 `senderSessionId`，发消息的会话），子 agent 的任务就是这样到的，只在子 agent 的会话里记成用户记录；开头单独一块、以冒号结尾的一行说明谁发的（`Agent lead sent a message: `、`Bot message from @name (…):`），去掉。其余（`runtime-context`、`skill-catalog`、`time-context`、`subagent-settled`、`goal` 等）是 dsh 加的上下文，跳过。
+  - **ticket**：第一条提示是别的会话转来的 `agent-message`（带 `senderSessionId`）的会话，是 agent 派出去的任务，头里却和普通会话一样（没有 `origin`，`delegationDepth` 是 0）。这种会话的种类改成 `subagent`，父会话取 `senderSessionId`，转来的消息记成用户记录。真实数据里 `ticket-…` 目录都是这样，占了一半会话，不改的话会挤满会话列表。
+  - `assistant/message`：`data.message.content` 里的 `text` 块合起来是助手记录，每个 `tool-call` 块（`id`、`name`、`arguments` 是 JSON 字符串）一条工具调用。`reasoning` 块跳过。模型名在 `message.source.model`。
+  - `tool/result`：`data.message.content` 的文字块，`toolCallId` 对上前面的调用取工具名。
+  - `compaction/summary`：`data.summary` 的文字块记成 `summary`。
+  - `tool/call` 和助手消息里的 `tool-call` 块重复，跳过。`agent/inbox/spliced` 是排队中的用户消息，正式进入对话时另有 `user/message`，跳过。`system/message`、`request/*` 是系统提示和请求参数，最大的几种行，不解析 JSON 就跳过。
+- **工具调用的文字**：`bash`、`pwsh`、`read`、`write`、`edit`、`glob`、`grep`、`web_fetch`、`todo_write` 的参数和 Claude Code 的同名工具一样，按 Claude 的规则显示；`apply_patch` 显示补丁，`web_search` 每个查询一行，`subagent*` 显示说明和提示词，其他工具每个字段一行 `key: value`。
+- **标题**：`session/title` 事件，后写的算数（dsh 先用第一句话截断的，模型起好名字后再写一条）。继承来的标题事件随继承的历史一起跳过，旁支对话自己会写 `Side conversation` 或用户起的名字。没有标题事件时取第一条用户记录。
+- **恢复**：没有恢复命令。网页没有直达某个会话的地址；`dsh headless --session-id <id> "<任务>"` 能接着跑，但必须带一个新任务。选中时给出 `sessift read`。
+- **当前会话**：dsh 运行命令时设 `DSH_SESSION_ID`。
+- **增量**：不压缩的日志按字节偏移接着解析。压缩的日志一变就整个重新解析（追加的帧要从头解压才能接上）。
+- **旧格式**：第 0 代的助手消息先分块写增量（`assistant/chunk`、`reasoning-chunks`、`tool-call-chunks`），每一步结束再写一条完整的 `assistant/message`，形状和第 4 代相同，照常读，分块跳过；中途崩溃、没写完整消息的那一步读不到回答。第 3 代和第 4 代的事件一样。dsh 打开旧会话时会升级成新的一代。
 
 ## Oh My Pi（omp）
 

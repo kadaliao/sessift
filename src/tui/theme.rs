@@ -55,6 +55,7 @@ pub fn source_color(source: &str) -> Color {
         "crush" => Color::Indexed(204),
         "cline" => Color::Indexed(37),
         "roo" => Color::Indexed(168),
+        "dsh" => Color::Indexed(69),
         "hermes" | "goose" => Color::Indexed(150),
         _ => Color::Indexed(250),
     }

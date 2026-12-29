@@ -163,6 +163,17 @@ impl Backend {
                 }
                 Ok(Reply::Image(image))
             }
+            Op::Sources(req) => {
+                req.validate().map_err(bad)?;
+                let mut sources = match self {
+                    Backend::Fixture(b) => b.sources(req).await,
+                    Backend::Native(b) => b.sources(req).await,
+                }
+                .map_err(failed)?;
+                sources.retain(|s| s.sessions > 0);
+                sources.sort_by(|a, b| a.source.cmp(&b.source));
+                Ok(Reply::Sources { sources })
+            }
             Op::Ping | Op::Info | Op::BrokerStatus => Err(CallError::new(
                 ErrorCode::Internal,
                 format!("{} is not a backend operation", op.name()),

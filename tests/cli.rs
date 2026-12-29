@@ -155,6 +155,7 @@ probe_after_idle = "300ms"
             "QWEN_CODE_SESSION_ID",
             "CURSOR_CONVERSATION_ID",
             "KIMI_CODE_SESSION_ID",
+            "DSH_SESSION_ID",
             "AGENT_SESSION_ID",
         ] {
             cmd.env_remove(var);
@@ -951,6 +952,7 @@ fn native_backend_end_to_end() {
             "far:crush",
             "far:cursor",
             "far:droid",
+            "far:dsh",
             "far:gemini",
             "far:goose",
             "far:grok",
@@ -968,6 +970,7 @@ fn native_backend_end_to_end() {
             "local:crush",
             "local:cursor",
             "local:droid",
+            "local:dsh",
             "local:gemini",
             "local:goose",
             "local:grok",
@@ -983,11 +986,11 @@ fn native_backend_end_to_end() {
     // Lists show conversations unless asked for every kind.
     let sessions = run(&["sessions", "-n", "100"]);
     let rows = sessions["results"].as_array().unwrap();
-    assert_eq!(rows.len(), 2 * 30, "30 conversations per machine");
+    assert_eq!(rows.len(), 2 * 33, "33 conversations per machine");
     assert!(rows.iter().all(|r| r["kind"] != "subagent"));
-    let sessions = run(&["sessions", "-n", "100", "--kind", "all"]);
+    let sessions = run(&["sessions", "-n", "200", "--kind", "all"]);
     let rows = sessions["results"].as_array().unwrap();
-    assert_eq!(rows.len(), 2 * 50, "50 sessions per machine");
+    assert_eq!(rows.len(), 2 * 55, "55 sessions per machine");
     let codex = rows
         .iter()
         .find(|r| r["machine"] == "far" && r["source"] == "codex" && r["kind"] == "main")
@@ -1024,6 +1027,7 @@ fn native_backend_end_to_end() {
             "crush",
             "cursor",
             "droid",
+            "dsh",
             "gemini",
             "goose",
             "grok",

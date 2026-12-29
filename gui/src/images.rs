@@ -1,17 +1,18 @@
 //! Images in records: fetched when they first scroll into view, shown as thumbnails, and
-//! enlarged in a lightbox on click.
+//! enlarged in a lightbox on click, where they zoom (see `zoom`).
 
 use std::collections::HashMap;
 use std::sync::Arc;
 
 use eframe::egui::{
-    self, Color32, CornerRadius, Frame, Id, Image, Key, RichText, Sense, Stroke, Ui, Vec2,
-    load::Bytes, vec2,
+    self, Color32, CornerRadius, Frame, Id, Image, Key, KeyboardShortcut, Modifiers, Pos2, Rect,
+    RichText, Sense, Stroke, Ui, UiBuilder, Vec2, load::Bytes, vec2,
 };
 use egui_phosphor::regular as icon;
 use sessift::model::RecordView;
 
 use crate::service::{ImageKey, Service};
+use crate::zoom::{self, Zoom};
 
 pub const THUMB: Vec2 = vec2(360.0, 220.0);
 
@@ -29,7 +30,17 @@ pub enum ImageState {
 pub struct Images {
     states: HashMap<ImageKey, ImageState>,
     pub lightbox: Option<ImageKey>,
+    /// How the enlarged image is zoomed, and which image that is: another starts fitted.
+    zoom: (Option<ImageKey>, Zoom),
 }
+
+/// ⌘+ (also ⌘=, as browsers take it), ⌘- and ⌘0 zoom the enlarged image instead of the window.
+const ZOOM_IN: [KeyboardShortcut; 2] = [
+    KeyboardShortcut::new(Modifiers::COMMAND, Key::Plus),
+    KeyboardShortcut::new(Modifiers::COMMAND, Key::Equals),
+];
+const ZOOM_OUT: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::Minus);
+const ZOOM_FIT: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::Num0);
 
 /// Where the record's images come from.
 pub struct Owner<'a> {
@@ -184,21 +195,44 @@ impl Images {
         };
         let screen = ctx.content_rect();
         let mut close = ctx.input(|i| i.key_pressed(Key::Escape) || i.key_pressed(Key::Space));
+        if self.zoom.0.as_ref() != Some(&key) {
+            self.zoom = (Some(key.clone()), Zoom::default());
+        }
+        let mut view = self.zoom.1;
+        // The picture's room never changes size with the zoom, so the view stays put.
+        let room = screen.size() - vec2(80.0, 140.0);
+        // Its actual size, and the room's place on the screen, once the picture has loaded.
+        let mut geometry: Option<(Vec2, Rect)> = None;
         // Like Quick Look: the picture over a dimmed window, controls in a dark bar under it.
         let modal = egui::Modal::new(Id::new("lightbox"))
             .backdrop_color(Color32::from_black_alpha(170))
             .frame(Frame::NONE)
             .show(ctx, |ui| match (&ready, &notice) {
                 (Some((uri, bytes, _)), _) => {
-                    let max = screen.size() - vec2(80.0, 140.0);
-                    let response = ui.add(
-                        Image::from_bytes(uri.clone(), bytes.clone())
-                            .max_size(max)
-                            .fit_to_original_size(1.0 / ui.pixels_per_point())
-                            .corner_radius(8)
-                            .sense(Sense::click()),
-                    );
+                    let image = Image::from_bytes(uri.clone(), bytes.clone()).corner_radius(8);
+                    let (rect, response) = ui.allocate_exact_size(room, Sense::click_and_drag());
+                    let ppp = ui.pixels_per_point();
+                    let Some(actual) = image
+                        .load_for_size(ui.ctx(), room)
+                        .ok()
+                        .and_then(|t| t.size())
+                        .map(|px| px / ppp)
+                    else {
+                        return response.clicked();
+                    };
+                    geometry = Some((actual, rect));
+                    view_input(ui, &response, &mut view, actual, rect);
+                    let (size, offset) = view.shown(actual, room);
+                    let picture = Rect::from_center_size(rect.center() + offset, size);
+                    let mut clipped = ui.new_child(UiBuilder::new().max_rect(rect));
+                    clipped.set_clip_rect(rect.intersect(ui.clip_rect()));
+                    image.paint_at(&clipped, picture);
+                    // A click beside the picture closes it, as one on the backdrop does; one
+                    // on it is half of a double click.
                     response.clicked()
+                        && response
+                            .interact_pointer_pos()
+                            .is_some_and(|p| !picture.contains(p))
                 }
                 (None, Some((text, loading))) => {
                     lightbox_notice(ui, text, *loading);
@@ -223,6 +257,10 @@ impl Images {
                             let button = |text: String| {
                                 egui::Button::new(RichText::new(text).color(white)).frame(false)
                             };
+                            if let Some((actual, rect)) = geometry {
+                                zoom_buttons(ui, &mut view, actual, rect.size());
+                                ui.add_space(6.0);
+                            }
                             if let Some((at, total)) = position.filter(|&(_, total)| total > 1) {
                                 if ui
                                     .add_enabled(at > 1, button(icon::CARET_LEFT.to_string()))
@@ -259,6 +297,7 @@ impl Images {
                         });
                     });
             });
+        self.zoom.1 = view;
         // A click on the bar is outside the picture, but must not count as one on the
         // backdrop unless it closed the view.
         if opened || step != 0 {
@@ -268,6 +307,85 @@ impl Images {
             self.lightbox = None;
         }
         0
+    }
+}
+
+/// Zoom and pan the enlarged image as the pointer, the trackpad and the keys ask.
+fn view_input(ui: &Ui, response: &egui::Response, view: &mut Zoom, actual: Vec2, rect: Rect) {
+    let room = rect.size();
+    let anchor = |p: Option<Pos2>| {
+        p.filter(|p| rect.contains(*p))
+            .map_or(Vec2::ZERO, |p| p - rect.center())
+    };
+    let (pinch, pointer) = ui.input(|i| (i.zoom_delta(), i.pointer.hover_pos()));
+    if pinch != 1.0 {
+        view.zoom_by(pinch, anchor(pointer), actual, room);
+    }
+    let keys = ui.input_mut(|i| {
+        let zoom_in = ZOOM_IN.iter().any(|k| i.consume_shortcut(k));
+        (
+            zoom_in,
+            i.consume_shortcut(&ZOOM_OUT),
+            i.consume_shortcut(&ZOOM_FIT),
+        )
+    });
+    match keys {
+        (true, _, _) => view.zoom_by(zoom::STEP, Vec2::ZERO, actual, room),
+        (_, true, _) => view.zoom_by(1.0 / zoom::STEP, Vec2::ZERO, actual, room),
+        (_, _, true) => *view = Zoom::default(),
+        _ => {}
+    }
+    if response.double_clicked() {
+        view.toggle(anchor(response.interact_pointer_pos()), actual, room);
+    }
+    if response.dragged() {
+        view.pan(response.drag_delta(), actual, room);
+    }
+    if view.pannable(actual, room) {
+        let scroll = ui.input_mut(|i| std::mem::take(&mut i.smooth_scroll_delta));
+        view.pan(scroll, actual, room);
+        response.clone().on_hover_cursor(if response.dragged() {
+            egui::CursorIcon::Grabbing
+        } else {
+            egui::CursorIcon::Grab
+        });
+    }
+}
+
+/// − 100% + in the bar: the scale, and buttons to change it. The scale goes back to fitted.
+fn zoom_buttons(ui: &mut Ui, view: &mut Zoom, actual: Vec2, room: Vec2) {
+    let white = Color32::from_gray(235);
+    let button = |text: String| egui::Button::new(RichText::new(text).color(white)).frame(false);
+    if ui
+        .add_enabled(
+            view.can_zoom_out(),
+            button(icon::MAGNIFYING_GLASS_MINUS.to_string()),
+        )
+        .on_hover_text("缩小（⌘-）")
+        .clicked()
+    {
+        view.zoom_by(1.0 / zoom::STEP, Vec2::ZERO, actual, room);
+    }
+    let percent = format!("{:.0}%", view.scale(actual, room) * 100.0);
+    let hint = if view.fitted() {
+        "适合窗口：双击图片放大，也可以双指捏合、⌘ 加滚轮、⌘+"
+    } else {
+        "点按回到适合窗口（⌘0），拖动或滚动查看别处"
+    };
+    // Wide enough for "800%", so the buttons beside it stay put as it changes.
+    let label = ui.add_sized(vec2(40.0, ui.spacing().interact_size.y), button(percent));
+    if label.on_hover_text(hint).clicked() {
+        *view = Zoom::default();
+    }
+    if ui
+        .add_enabled(
+            view.can_zoom_in(actual, room),
+            button(icon::MAGNIFYING_GLASS_PLUS.to_string()),
+        )
+        .on_hover_text("放大（⌘+）")
+        .clicked()
+    {
+        view.zoom_by(zoom::STEP, Vec2::ZERO, actual, room);
     }
 }
 
